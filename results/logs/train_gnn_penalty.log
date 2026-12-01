@@ -1,0 +1,13 @@
+gnn_penalty: training
+  gnn/penalty: 218,050 parameters, 3931 training / 387 validation instances, device cpu
+    epoch   0  val bce 0.3803  mse 0.1052  recall@K 0.768  budget 0.059  band 0.028  [61s]
+    epoch   5  val bce 0.1755  mse 0.0623  recall@K 0.842  budget 0.052  band 0.016  [393s]
+    epoch  10  val bce 0.1321  mse 0.0448  recall@K 0.869  budget 0.058  band 0.017  [636s]
+    epoch  15  val bce 0.1181  mse 0.0351  recall@K 0.887  budget 0.035  band 0.007  [845s]
+    epoch  20  val bce 0.1052  mse 0.0287  recall@K 0.896  budget 0.013  band 0.004  [1051s]
+    epoch  25  val bce 0.0971  mse 0.0266  recall@K 0.903  budget 0.016  band 0.004  [1164s]
+    epoch  30  val bce 0.0956  mse 0.0254  recall@K 0.904  budget 0.012  band 0.004  [1295s]
+    epoch  35  val bce 0.0926  mse 0.0249  recall@K 0.909  budget 0.010  band 0.003  [1423s]
+    epoch  39  val bce 0.0923  mse 0.0249  recall@K 0.909  budget 0.010  band 0.004  [1525s]
+      model  train_instances     seconds  best_epoch      bce      mse  support_recall   budget     band
+gnn_penalty             3931 1531.261412          37 0.092224 0.024874        0.908844 0.010482 0.003529

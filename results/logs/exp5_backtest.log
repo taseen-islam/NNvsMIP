@@ -1,0 +1,27 @@
+51 rebalance dates, 2025-07-03 to 2026-06-18
+  factor CPLEX (MIP): done
+  factor GNN + trust-region search (hybrid): done
+  factor GNN + QP layer (NN only): done
+  factor GNN synthetic-only + QP layer (NN only): done
+  factor GNN + projection (NN only): done
+  factor Top-K benchmark + QP (heuristic): done
+  full   CPLEX (MIP): done
+  full   GNN + trust-region search (hybrid): done
+  full   GNN + QP layer (NN only): done
+  full   GNN synthetic-only + QP layer (NN only): done
+  full   GNN + projection (NN only): done
+  full   Top-K benchmark + QP (heuristic): done
+ setup                               Portfolio  Ann_Return  Tracking_Error  Active_Return  Info_Ratio  Ann_Turnover
+factor                             CPLEX (MIP)    0.293405        0.044993       0.008078    0.179529      4.399490
+factor      GNN + trust-region search (hybrid)    0.293405        0.044993       0.008078    0.179531      4.399433
+factor                GNN + QP layer (NN only)    0.284553        0.042557       0.001196    0.028103      4.016393
+factor GNN synthetic-only + QP layer (NN only)    0.285832        0.041834       0.002254    0.053889      3.925708
+factor              GNN + projection (NN only)    0.290211        0.043252       0.006101    0.141068      3.416494
+factor        Top-K benchmark + QP (heuristic)    0.244663        0.042879      -0.030386   -0.708647      3.026587
+  full                             CPLEX (MIP)    0.286668        0.044938       0.002844    0.063277      4.390475
+  full      GNN + trust-region search (hybrid)    0.286671        0.044938       0.002846    0.063327      4.390424
+  full                GNN + QP layer (NN only)    0.269807        0.042057      -0.010022   -0.238300      4.488761
+  full GNN synthetic-only + QP layer (NN only)    0.284019        0.041643       0.001148    0.027561      6.521715
+  full              GNN + projection (NN only)    0.291967        0.041658       0.008309    0.199459      3.648810
+  full        Top-K benchmark + QP (heuristic)    0.245004        0.042806      -0.030050   -0.702020      2.975646
+EXIT 0

@@ -1,0 +1,10 @@
+  train: 3931/4000 feasible, 3925 proven optimal, 1179s
+  val: 387/400 feasible, 387 proven optimal, 102s
+  test: 390/400 feasible, 390 proven optimal, 133s
+  test_n200: 60/60 feasible, 60 proven optimal, 36s
+  test_n300: 60/60 feasible, 60 proven optimal, 76s
+  ood_collinear: 100/100 feasible, 100 proven optimal, 28s
+  ood_cardinality: 100/100 feasible, 100 proven optimal, 62s
+  ood_regime: 98/100 feasible, 98 proven optimal, 78s
+  real_train: 1000/1000 feasible, 998 proven optimal, 721s
+  real_test: 250/250 feasible, 249 proven optimal, 195s

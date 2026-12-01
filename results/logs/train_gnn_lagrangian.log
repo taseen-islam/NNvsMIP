@@ -1,0 +1,13 @@
+gnn_lagrangian: training
+  gnn/lagrangian: 218,050 parameters, 3931 training / 387 validation instances, device cpu
+    epoch   0  val bce 0.2104  mse 0.0581  recall@K 0.806  budget 0.146  band 0.083  [62s]
+    epoch   5  val bce 0.1663  mse 0.0596  recall@K 0.848  budget 0.039  band 0.015  [392s]
+    epoch  10  val bce 0.1729  mse 0.0618  recall@K 0.846  budget 0.033  band 0.010  [635s]
+    epoch  15  val bce 0.1476  mse 0.0493  recall@K 0.863  budget 0.020  band 0.003  [844s]
+    epoch  20  val bce 0.1305  mse 0.0465  recall@K 0.873  budget 0.013  band 0.002  [1050s]
+    epoch  25  val bce 0.1259  mse 0.0431  recall@K 0.878  budget 0.015  band 0.003  [1164s]
+    epoch  30  val bce 0.1204  mse 0.0402  recall@K 0.881  budget 0.007  band 0.002  [1295s]
+    epoch  35  val bce 0.1188  mse 0.0388  recall@K 0.883  budget 0.006  band 0.002  [1422s]
+    epoch  39  val bce 0.1184  mse 0.0386  recall@K 0.883  budget 0.005  band 0.002  [1524s]
+         model  train_instances     seconds  best_epoch      bce      mse  support_recall   budget     band
+gnn_lagrangian             3931 1530.237964          38 0.118319 0.038558        0.883381 0.005019 0.001827

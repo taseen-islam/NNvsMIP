@@ -1,0 +1,3 @@
+60 instances in 6 cells
+weak formulations: 240 runs, 4 at a time, limit 10s
+wrote results/raw/mip_baseline_weak.csv (240 rows)

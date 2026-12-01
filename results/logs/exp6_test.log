@@ -1,0 +1,8 @@
+  test: 25  [75s]
+  test: 50  [210s]
+  test: 75  [316s]
+  test: 100  [365s]
+  test: 125  [501s]
+  test: 150  [937s]
+wrote results/raw/pipeline_test.csv (1500 rows)
+EXIT 0

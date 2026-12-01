@@ -1,0 +1,5 @@
+  base instances: 240/240 feasible, 240 proven optimal, 179s
+  perturbed instances: 1439/1440 feasible, 1413 proven optimal, 990s
+wrote results/raw/conditioning.csv (240 rows)
+wrote results/raw/sensitivity.csv (5760 rows)
+EXIT 0

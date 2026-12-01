@@ -1,0 +1,6 @@
+{'mlp_hidden': 512, 'mlp_depth': 3, 'weight_decay': 1e-05, 'lr': 0.001, 'best_epoch': 5, 'val_bce': 0.20234930515289307, 'val_mse': 0.07844297587871552, 'val_score': 0.2807922810316086, 'recall_at_K': 0.8095599393019727}
+{'mlp_hidden': 512, 'mlp_depth': 3, 'weight_decay': 0.1, 'lr': 0.001, 'best_epoch': 5, 'val_bce': 0.20209941267967224, 'val_mse': 0.07863568514585495, 'val_score': 0.2807350978255272, 'recall_at_K': 0.8103186646433991}
+{'mlp_hidden': 256, 'mlp_depth': 2, 'weight_decay': 0.01, 'lr': 0.001, 'best_epoch': 5, 'val_bce': 0.20024940371513367, 'val_mse': 0.0791432186961174, 'val_score': 0.27939262241125107, 'recall_at_K': 0.8110773899848255}
+{'mlp_hidden': 256, 'mlp_depth': 2, 'weight_decay': 0.1, 'lr': 0.0005, 'best_epoch': 6, 'val_bce': 0.20100714266300201, 'val_mse': 0.07610072195529938, 'val_score': 0.2771078646183014, 'recall_at_K': 0.8095599393019727}
+{'mlp_hidden': 128, 'mlp_depth': 2, 'weight_decay': 0.01, 'lr': 0.001, 'best_epoch': 5, 'val_bce': 0.2019486129283905, 'val_mse': 0.07755900919437408, 'val_score': 0.2795076221227646, 'recall_at_K': 0.8090541224076884}
+{'mlp_hidden': 1024, 'mlp_depth': 2, 'weight_decay': 0.1, 'lr': 0.0005, 'best_epoch': 3, 'val_bce': 0.20277073979377747, 'val_mse': 0.07768891751766205, 'val_score': 0.2804596573114395, 'recall_at_K': 0.8090541224076884}

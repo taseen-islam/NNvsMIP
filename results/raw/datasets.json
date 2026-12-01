@@ -1,0 +1,82 @@
+{
+  "test_n300": {
+    "generated": 60,
+    "feasible": 60,
+    "errors": 0,
+    "proven_optimal": 60,
+    "numerical_retries": 3,
+    "label_seconds": 76.29857770900003
+  },
+  "train": {
+    "generated": 4000,
+    "feasible": 3931,
+    "errors": 0,
+    "proven_optimal": 3925,
+    "numerical_retries": 0,
+    "label_seconds": 1179.1537123750002
+  },
+  "val": {
+    "generated": 400,
+    "feasible": 387,
+    "errors": 0,
+    "proven_optimal": 387,
+    "numerical_retries": 0,
+    "label_seconds": 101.58268916700013
+  },
+  "test": {
+    "generated": 400,
+    "feasible": 390,
+    "errors": 0,
+    "proven_optimal": 390,
+    "numerical_retries": 0,
+    "label_seconds": 133.14578404199983
+  },
+  "test_n200": {
+    "generated": 60,
+    "feasible": 60,
+    "errors": 0,
+    "proven_optimal": 60,
+    "numerical_retries": 1,
+    "label_seconds": 36.175966625
+  },
+  "ood_collinear": {
+    "generated": 100,
+    "feasible": 100,
+    "errors": 0,
+    "proven_optimal": 100,
+    "numerical_retries": 0,
+    "label_seconds": 27.89610845900006
+  },
+  "ood_cardinality": {
+    "generated": 100,
+    "feasible": 100,
+    "errors": 0,
+    "proven_optimal": 100,
+    "numerical_retries": 0,
+    "label_seconds": 61.8900159169998
+  },
+  "ood_regime": {
+    "generated": 100,
+    "feasible": 98,
+    "errors": 0,
+    "proven_optimal": 98,
+    "numerical_retries": 0,
+    "label_seconds": 78.33024554200006
+  },
+  "real_train": {
+    "generated": 1000,
+    "feasible": 1000,
+    "errors": 0,
+    "proven_optimal": 998,
+    "numerical_retries": 1,
+    "label_seconds": 720.9789968749999
+  },
+  "real_test": {
+    "generated": 250,
+    "feasible": 250,
+    "errors": 0,
+    "proven_optimal": 249,
+    "numerical_retries": 0,
+    "label_seconds": 195.19425287500007
+  }
+}

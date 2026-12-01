@@ -1,0 +1,11 @@
+60 instances in 6 cells
+perspective-bb: 60 runs, sequential
+perspective-bc: 60 runs, sequential
+perspective-bc-gap1%: 60 runs, sequential
+perspective-bc-gap5%: 60 runs, sequential
+perspective-bc-cplexdefault: 60 runs, sequential
+perspective-bc-oa: 60 runs, sequential
+wrote results/raw/mip_baseline_strong.csv (360 rows)
+wrote results/raw/mip_root_gaps.csv (180 rows)
+wrote results/raw/mip_emphasis.csv (100 rows)
+EXIT 0

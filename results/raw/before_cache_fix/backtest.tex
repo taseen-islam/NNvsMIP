@@ -1,0 +1,19 @@
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+Set-up & Method & feasible dates & ex-ante TE & gap to CPLEX & realized TE & active return & info. ratio & turnover / yr & median time \\
+\midrule
+factor & CPLEX (MIP) & 100\% & 1.76\% & 0.00\% & 4.50\% & 0.81\% & 0.18 & 4.4$\times$ & 0.79 s \\
+factor & GNN + trust region (hybrid) & 100\% & 1.76\% & 0.00\% & 4.50\% & 0.81\% & 0.18 & 4.4$\times$ & 0.84 s \\
+factor & GNN + QP layer & 100\% & 1.81\% & 5.39\% & 4.26\% & 0.12\% & 0.03 & 4.0$\times$ & 3.9 ms \\
+factor & GNN (synthetic only) + QP layer & 100\% & 1.83\% & 7.75\% & 4.18\% & 0.23\% & 0.05 & 3.9$\times$ & 4.1 ms \\
+factor & GNN + projection & 12\% & 1.96\% & 24.58\% & 4.33\% & 0.61\% & 0.14 & 3.4$\times$ & 2.5 ms \\
+factor & Top-$K$ benchmark + QP & 100\% & 2.33\% & 74.96\% & 4.29\% & -3.04\% & -0.71 & 3.0$\times$ & 0.9 ms \\
+\midrule
+full & CPLEX (MIP) & 100\% & 1.76\% & -- & 4.49\% & 0.28\% & 0.06 & 4.4$\times$ & 1.05 s \\
+full & GNN + trust region (hybrid) & 100\% & 1.76\% & -- & 4.49\% & 0.28\% & 0.06 & 4.4$\times$ & 1.13 s \\
+full & GNN + QP layer & 100\% & 1.82\% & -- & 4.21\% & -1.00\% & -0.24 & 4.5$\times$ & 5.9 ms \\
+full & GNN (synthetic only) + QP layer & 100\% & 1.84\% & -- & 4.16\% & 0.11\% & 0.03 & 6.5$\times$ & 5.9 ms \\
+full & GNN + projection & 4\% & 2.07\% & -- & 4.17\% & 0.83\% & 0.20 & 3.6$\times$ & 2.5 ms \\
+full & Top-$K$ benchmark + QP & 100\% & 2.34\% & -- & 4.28\% & -3.01\% & -0.70 & 3.0$\times$ & 1.1 ms \\
+\bottomrule
+\end{tabular}

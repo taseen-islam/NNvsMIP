@@ -1,0 +1,15 @@
+  test (N=100): 10/60
+  test (N=100): 20/60
+  test (N=100): 30/60
+  test (N=100): 40/60
+  test (N=100): 50/60
+  test (N=100): 60/60
+  real_test: 10/60
+  real_test: 20/60
+  real_test: 30/60
+  real_test: 40/60
+  real_test: 50/60
+  real_test: 60/60
+wrote results/raw/hybrid.csv (3480 rows)
+wrote results/raw/hybrid_flip.csv (1440 rows)
+EXIT 0

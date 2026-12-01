@@ -1,0 +1,17 @@
+mlp: training
+  mlp/none: 3,169,992 parameters, 1997 training / 199 validation instances, device cpu
+    epoch   0  val bce 0.2886  mse 0.0976  recall@K 0.786  budget 0.267  band 0.127  [2s]
+    epoch   5  val bce 0.2026  mse 0.0809  recall@K 0.811  budget 0.118  band 0.061  [22s]
+    epoch  10  val bce 0.2123  mse 0.0894  recall@K 0.801  budget 0.098  band 0.059  [45s]
+    epoch  15  val bce 0.2635  mse 0.1003  recall@K 0.779  budget 0.093  band 0.062  [64s]
+    epoch  20  val bce 0.3169  mse 0.1013  recall@K 0.772  budget 0.092  band 0.065  [84s]
+    epoch  25  val bce 0.3582  mse 0.1006  recall@K 0.767  budget 0.090  band 0.065  [104s]
+    epoch  30  val bce 0.3905  mse 0.1010  recall@K 0.767  budget 0.085  band 0.063  [134s]
+    epoch  35  val bce 0.4129  mse 0.1009  recall@K 0.766  budget 0.109  band 0.071  [154s]
+    epoch  40  val bce 0.4317  mse 0.1007  recall@K 0.769  budget 0.094  band 0.065  [179s]
+    epoch  45  val bce 0.4508  mse 0.1012  recall@K 0.767  budget 0.094  band 0.065  [205s]
+    epoch  50  val bce 0.4622  mse 0.1015  recall@K 0.768  budget 0.091  band 0.065  [230s]
+    epoch  55  val bce 0.4664  mse 0.1015  recall@K 0.767  budget 0.088  band 0.064  [251s]
+    epoch  59  val bce 0.4669  mse 0.1014  recall@K 0.768  budget 0.088  band 0.064  [269s]
+model  train_instances    seconds  best_epoch      bce      mse  support_recall   budget     band
+  mlp             3931 273.910893           5 0.202579 0.080851        0.810824 0.117821 0.061408

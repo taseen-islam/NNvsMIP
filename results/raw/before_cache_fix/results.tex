@@ -1,0 +1,347 @@
+\section{Numerical Experiments and Results}
+
+\subsection{Conventional Optimization Baseline}\label{sec:mip}
+
+The baseline was run on 60 test instances: ten each at the factor level with 50, 100, 200, and 300 assets, and ten each at the basic and full levels with 100 assets. Table~\ref{tab:mipform} and Figure~\ref{fig:mip} compare the three formulations of Section~\ref{sec:formulations}.
+
+\begin{table}[H]
+\centering
+\caption{Three formulations and two tree searches on the same instances (factor level, ten instances per size). ``opt.'' is the share proven optimal within the time limit, ``gap'' the median optimality gap when the solver stopped, and ``time'' the median run time. The limit was 10 seconds for the big-M and split models and 60 seconds for the perspective model.}
+\label{tab:mipform}
+\gentable{mip_formulations}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{mip_baseline}
+\caption{The effect of the formulation. (a) Median optimality gap when branch-and-cut stopped. (b) Lower bound over time on one 100-asset instance; the big-M bound stays near zero.}
+\label{fig:mip}
+\end{figure}
+
+\lead{The formulation decides the difficulty.} With the big-M model neither tree search proved optimality on any instance with 100 or more assets within 10 seconds, and the median gap when the solver stopped was between 88\% and 99\%. The reason is visible in Table~\ref{tab:mippersp}: the big-M relaxation is between 75\% and 100\% below the optimum, so the lower bound carries almost no information and branch-and-bound cannot prune. The split model moves the cost of excluding an asset into the objective and halves the root gap, but it still solved none of the instances with 100 or more assets. The perspective model has a root gap of 4.4\% at 50 assets, which falls to 0.12\% at 300 assets, and every instance was solved to optimality. Branch-and-cut needed a median of 32 to 46 nodes at the factor level and took a median of 0.38 seconds with 50 assets and 3.3 seconds with 300. The weak models were not useless as heuristics. Branch-and-cut on the big-M and split models found incumbents within 2.3\% and 1.4\% of the optimum on average, but it could not prove that they were good.
+
+\begin{table}[H]
+\centering
+\caption{Root relaxation gap of each formulation (median, relative to the optimum) and the perspective model under both tree searches (median time and nodes).}
+\label{tab:mippersp}
+\gentable{mip_perspective}
+\end{table}
+
+\lead{Branch-and-bound against branch-and-cut.} On the perspective model plain branch-and-bound was faster than branch-and-cut in every group of instances, by 25\% to 60\% in the median, with a similar number of nodes. When the relaxation is already this tight, cutting planes and primal heuristics cost more time than they save. On the weak models branch-and-cut was clearly better, mostly because its heuristics found good incumbents. The full level is the hardest case for all methods. Its root gap is 4.4\%, it needs about 115 nodes, and one test instance at this level required 45 seconds even with the perspective model. Among CPLEX's MIP emphasis settings, tried on 20 validation instances, none changed the solve time by more than about 20\%, so the balanced default was kept.
+
+\lead{Default settings are not reliable for this model.} Table~\ref{tab:miprel} shows that with CPLEX's default settings for mixed-integer conic programs, 11 of the 60 runs (18\%) ended with an optimal status for a portfolio that was not optimal. The largest such error was 5.1\%. The cause is the outer approximation of the cone constraints, which CPLEX uses by default and which is accurate only to its convergence tolerance. Keeping the outer approximation but tightening its tolerance to $10^{-9}$ did not fix the problem (7\% false optimal, with one error of 27\%). Solving a quadratically constrained relaxation at every node with a tolerance of $10^{-9}$ removed every false certificate and was used for all results in this report. Every reference solution was in addition re-solved as a fixed-support quadratic program, and three formulations were checked against each other on small instances. Without these checks the reference solutions, and every gap computed against them, would have been wrong by up to several percent on a fifth of the instances.
+
+\begin{table}[H]
+\centering
+\caption{Reliability of the perspective model under different CPLEX settings (60 instances). ``False optimal'' counts runs that ended with an optimal status while their objective was worse than the reference by more than twice the stopping gap.}
+\label{tab:miprel}
+\gentable{mip_reliability}
+\end{table}
+
+\lead{Looser stopping gaps.} Stopping CPLEX at a 1\% gap reduced the median time from 1.37 to 0.34 seconds on these instances, while the true gap averaged only 0.05\% and never exceeded 0.71\%. A 5\% stopping gap gave 0.16 seconds and a mean true gap of 0.81\%. As Ranabhat et al.\ \cite{ranabhat} observed for Mosek, a solver with a loose stopping gap is a strong baseline, and it is included in all comparisons below.
+
+\subsection{Approximation Accuracy}\label{sec:accuracy}
+
+Table~\ref{tab:acc} compares the networks with the reference solutions on the 200 test instances that have 100 assets, which is the size the feedforward network was built for.
+
+\begin{table}[H]
+\centering
+\caption{Approximation accuracy on the 100-asset test instances. $E_w$ is the relative weight error, ``decision acc.'' the share of inclusion decisions that match the reference, and ``$|$obj.\ diff.$|$'' the median absolute difference in objective value over all outputs. ``Feasible'' uses a tolerance of $10^{-5}$; the gaps are computed over feasible outputs only.}
+\label{tab:acc}
+\gentable{accuracy_n100}
+\end{table}
+
+\lead{Feedforward against graph network.} The MLP reproduced the reference weights poorly, with a relative weight error of 0.62 and a support F1 score of 0.77. Its decisions are no better than those of the heuristic that holds the $K$ largest benchmark names (F1 of 0.80), which indicates that the MLP learned little beyond benchmark weight. The GNN reduced the weight error to 0.26 and raised the F1 score to 0.92. The difference is due to the architecture and not to the amount of data: a GNN trained on the same 1,997 instances as the MLP reached the same accuracy as the GNN trained on all 3,931. A small search over the width, depth, and weight decay of the MLP changed its validation loss by less than 2\%. Training on the single optimal support instead of the solution-pool marginals also made no measurable difference, because CPLEX's pools were small (2.8 solutions on average) and the marginals were fractional for only 3\% of the assets.
+
+\lead{Close but not feasible.} Decision accuracy is 97\% for the GNN, yet this number is misleading. Most assets are excluded in every solution, the raw output matches the reference support exactly on only 11\% of the test instances, and it holds exactly $K$ names on 37\%. None of the raw outputs is a feasible portfolio. On 83\% of the test instances the raw output has a \emph{lower} tracking error than the optimum, with a median difference of $-12\%$, which is possible only because it violates constraints. This is the situation the proposal described as the central challenge: an output that appears close to optimal, or even better than optimal, while not being a valid portfolio.
+
+\lead{Decoded outputs.} When the GNN's $K$ most probable assets are passed to the QP layer, 97.5\% of the 100-asset outputs are feasible, with a mean gap of 4.1\% and a median gap of 2.1\% to the optimum. Drawing 16 supports and keeping the best raises feasibility to 99.5\% and lowers the mean gap to 1.5\% and the median to 0.3\%. This is slightly better than the relaxation-rounding heuristic (94.0\% feasible, mean gap 1.7\%), which requires a convex solve but no training. The GNN that reads the relaxation is the most accurate method that does not use branch-and-bound: with 16 samples it is feasible on 99.0\% of the instances with a mean gap of 0.5\%, and its median gap is zero. Over the full test set of 390 instances, which includes the 50-asset instances, it returned the exact optimal support on 63\% of the instances, compared with 45\% for the GNN without relaxation features and 36\% for relaxation rounding. Figure~\ref{fig:acc}(a) shows the distributions.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{accuracy}
+\caption{(a) Share of the 390 test instances on which each method returned the optimal portfolio (gap at most 0.01\%), a feasible portfolio within 1\% or 5\% of the optimum, a worse feasible portfolio, or no feasible portfolio. (b) Largest constraint violation of the GNN's output under each decoder (boxes span the quartiles, whiskers the 5th to 95th percentiles; the dotted line is the feasibility tolerance).}
+\label{fig:acc}
+\end{figure}
+
+\subsection{Constraint Satisfaction}\label{sec:feasibility}
+
+Table~\ref{tab:feas} reports the residual of each constraint group on the full test set for the four levels of constraint awareness defined in Section~\ref{sec:nn}, and Figure~\ref{fig:acc}(b) shows the largest violation under each decoder.
+
+\begin{table}[H]
+\centering
+\caption{Constraint residuals of the GNN's portfolios on the full test set, by level of constraint awareness. Residual columns are means of the largest violation in each group, in weight units (exposure units for the bands). ``Card.\ viol.'' is the share of outputs that hold more than $K$ names, and the last three columns are the share of outputs that satisfy every constraint at the stated tolerance.}
+\label{tab:feas}
+\gentable{feasibility}
+\end{table}
+
+\lead{Raw outputs.} The plain GNN misses the budget by 4.0\% of the portfolio on average, places 2.4\% of weight on assets it marks as excluded, and holds more than $K$ names on 18\% of the instances. No output satisfies all constraints at a tolerance of $10^{-5}$ or $10^{-3}$, and only 1.3\% do at $10^{-2}$.
+
+\lead{Penalty and Lagrangian training.} Constraint terms in the loss reduced the violations but did not remove them. The Lagrangian network cut the mean budget residual from 0.040 to 0.006 and the mean band violation from 0.032 to 0.008, and it exceeded the cardinality limit on 5\% of the instances instead of 18\%. The improvement came at a cost in accuracy, since its validation recall of the reference support fell from 0.91 to 0.88, and the residuals on the linking and turnover constraints did not improve. The share of feasible outputs remained zero at $10^{-5}$ and below 3\% at $10^{-2}$ for both variants. Soft constraints therefore make violations smaller, but they do not produce portfolios that can be traded without a further repair step.
+
+\lead{Projection.} Selecting the top $K$ assets and projecting onto the budget and position bounds enforces those constraints exactly, and all basic-level instances become feasible. The factor bands are untouched by the projection, so only 9\% of the factor-level and 4\% of the full-level outputs are feasible, and 30\% overall.
+
+\lead{QP layer.} With the QP layer every returned portfolio satisfies every constraint to solver precision. The remaining failure mode is different in kind: on 12.8\% of the instances no feasible portfolio exists on the $K$ assets the network selected, and the layer returns nothing. Sampling 16 supports reduces this to 5.4\%. Failures are concentrated in the full level, where 21\% of instances remain unsolved with 16 samples, and in the 50-asset instances, where few names are held and the exposure bands are harder to meet.
+
+The reason is structural. The QP layer decides only the weights of the names the network selected; it cannot change the selection. A constraint on the \emph{set} of names held can therefore make the selection infeasible no matter how the weights are chosen. Removing one constraint group at a time from the failed selections in the run-time experiment (31 instances, 27 of them at the full level) showed that the sector bands alone were responsible in 10 cases, the factor bands in 5, the turnover limit in 1, and that several groups were each sufficient, or only jointly responsible, in the rest. A sector band, for example, cannot be met if none of the selected names belongs to a sector that must hold a minimum weight. CPLEX searches over the selections as well as the weights, which is why it is always feasible and why the hybrids that leave some binaries free close this gap. The QP layer agreed with CPLEX's quadratic programming routine to a relative difference of $10^{-7}$ or better on identical supports. Warm-starting the layer from the network's predicted weights, in the manner of \cite{sambharya}, did not reduce its iteration count, which had a median of 40 with and without the warm start.
+
+\subsection{Hybrid Optimization}\label{sec:hybrid}
+
+Table~\ref{tab:hybsyn} reports the hybrid methods on 60 synthetic test instances with 100 assets and all three constraint levels, and Table~\ref{tab:hybreal} on 60 Nasdaq-100 test instances. CPLEX alone took a median of 0.61 seconds on the synthetic instances and 0.68 seconds on the Nasdaq-100 instances.
+
+\begin{table}[H]
+\centering
+\caption{Hybrid methods on 100-asset synthetic test instances. ``Optimal'' is the share of instances on which the method returned a portfolio within 0.01\% of the reference objective; ``speed-up'' is the median ratio of CPLEX's time to the method's time on the same instance.}
+\label{tab:hybsyn}
+\gentable{hybrid_synthetic}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{The same hybrid methods on Nasdaq-100 test instances, using the GNN fine-tuned on Nasdaq-100 data.}
+\label{tab:hybreal}
+\gentable{hybrid_real}
+\end{table}
+
+\lead{Fix-and-solve.} Fixing the binaries the network is most confident about is the most effective hybrid (Figure~\ref{fig:hyb}). With a coverage of 30\%, 50\%, or 70\%, every synthetic instance was still solved to its optimum, and the median time fell by factors of 1.6, 2.1, and 3.1. On the Nasdaq-100 instances a coverage of 70\% gave the optimum on 97\% of the instances, with a largest gap of 0.39\%, at 3.2 times the speed of CPLEX. Beyond 70\% the predictions start to exclude the optimum. With 90\% coverage only 70\% of the synthetic instances were solved to optimality and the largest gap was 15\%, and fixing every binary leaves only a quadratic program, which is about 200 times faster than CPLEX but optimal on only 17\% of the instances. The threshold is similar to the one Han et al.\ \cite{han} report for MILPs: fixing more variables helps until a sharp point at which the error grows quickly.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{hybrid}
+\caption{(a) Fix-and-solve as the share of fixed binaries grows. (b) Median time against mean gap for the hybrid methods.}
+\label{fig:hyb}
+\end{figure}
+
+\lead{Trust region and MIP start.} Allowing CPLEX to overturn up to $\Delta = 2$ of the predictions found the optimum on every instance, but it took as long as CPLEX alone. The trust-region constraint couples all the predicted binaries, so CPLEX still has to search and prove optimality over a large region. The same holds for the MIP start, which found the optimum on every instance with no speed-up (1.03 times). This agrees with the observation of Bertsimas and Stellato \cite{bertsimas} that warm starts help little when proving optimality dominates the run time, and with Han et al.'s smaller gains against Gurobi than against SCIP: CPLEX finds a good incumbent quickly on this problem without help. Fixing only the zeros, that is, the 80\% of the excluded assets the network is most certain about, with $\Delta = 0$, solved every instance optimally in a median of 0.19 seconds, about as fast as fix-and-solve with 70\% coverage.
+
+\lead{Robustness to wrong predictions.} Table~\ref{tab:flip} repeats Appendix~C of Han et al.\ on portfolios. When one held asset in the reference solution is swapped for an excluded one, fixing the support raises the mean gap to 24\% and makes 5\% of the sub-problems infeasible. With four swaps the mean gap is 119\%. A trust region of radius $2m$ recovers the optimum in every case. Fixing therefore works only because the network's most confident predictions are rarely wrong, and a trust region is the safer choice when that cannot be assumed.
+
+\begin{table}[H]
+\centering
+\caption{Corrupting $m$ of the reference inclusions (one held name is dropped and one excluded name is added per corruption) and passing the result to three hybrids. A trust region of radius $2m$ contains the reference solution by construction.}
+\label{tab:flip}
+\gentable{flip}
+\end{table}
+
+\lead{Learned dive and cascade.} The learned dive fixed variables in rounds against the relaxation but ended at the same supports as fixing everything, because the relaxation and the network agreed on most variables, so it gave the same quality at ten times the cost. The cascade accepts the portfolio from the QP layer when its gap to the relaxation bound is at most a threshold. At a 5\% threshold it accepted 72\% of the synthetic and 53\% of the Nasdaq-100 instances, each in about 18 milliseconds, and it certified for every accepted portfolio that it was within 5\% of the optimum. The other instances were repaired by CPLEX, which made the mean time 0.68 seconds and the mean gap 1.0\%.
+
+\subsection{Combined Pipeline}\label{sec:pipeline}
+
+The results above suggest combining the fastest components: the network with the QP layer for a first answer, the relaxation bound as a certificate, and fix-and-solve as the repair step in place of the trust region. Table~\ref{tab:pipe} compares this pipeline with its components on the instances of the run-time experiment (150 in-distribution, 80 with 200 or 300 assets, and 100 Nasdaq-100 instances), all timed in the same run.
+
+\begin{table}[H]
+\centering
+\caption{The combined pipeline (network + QP layer, relaxation certificate, fix-and-solve repair) against its components. ``Optimal'' is the share of instances solved to within 0.01\% of the reference, ``mean gap'' is over feasible portfolios, ``time'' is the median, and ``speed-up'' is the median ratio of CPLEX's time to the method's time on the same instance. ``Verified'' variants check the repaired portfolio against the relaxation bound and solve the full problem if it is above the threshold. In the last group the candidate is the best of 16 sampled supports; on the Nasdaq-100 instances it comes from the fine-tuned network. Every pipeline variant returned a feasible portfolio on every instance.}
+\label{tab:pipe}
+\gentable{pipeline}
+\end{table}
+
+\lead{Speed.} With a 5\% acceptance threshold the pipeline took a median of 69 milliseconds in distribution and 0.15 seconds on the Nasdaq-100 instances, 6.5 and 7.0 times faster than CPLEX, against 1.3 and 1.4 times for the cascade with a trust-region repair. The improvement also holds for the mean, which is dominated by the hardest instances: 0.26 seconds against 1.52 seconds for CPLEX in distribution. Every instance received a feasible portfolio, including the 13\% on which the QP layer alone failed. A lower threshold trades speed for quality: at 1\% the pipeline returned the optimum on 89\% of the in-distribution and 94\% of the Nasdaq-100 instances, as often as CPLEX with a 1\% stopping gap, while remaining 3.3 times faster than CPLEX at a 0.01\% gap. On the larger universes 95\% of the portfolios were accepted at the 5\% threshold without calling CPLEX, which gave a median speed-up of 49.
+
+\lead{The repair needs a check.} Without verification the accepted portfolios are certified, but the repaired ones are not. On three of the 150 in-distribution instances, all at the full level with 50 assets, the QP layer found no feasible portfolio, the network's confident decisions excluded the optimum, and the fixed problem returned a portfolio 12\% to 24\% above it. The verified variant removes this failure: every portfolio it returned was within the threshold, with largest gaps of 1.9\% at the 2\% threshold and 4.2\% at 5\%. The cost is time. The verification compares against the root relaxation bound, which is loose at the full level, so it sent 48\% of the in-distribution instances at the 2\% threshold back to CPLEX, and 86\% of those repaired portfolios had already been optimal. The verified pipeline was therefore 2.1 to 4.5 times faster than CPLEX in the median but only 1.4 to 1.8 times faster in the mean.
+
+\lead{Sampled candidates.} The candidate can also be the best of 16 sampled supports (the fine-tuned network on the Nasdaq-100 instances). Because the sampled portfolio is closer to the optimum, the certificate accepted it more often, 66\% of the in-distribution and 68\% of the Nasdaq-100 instances at the 5\% threshold instead of 45\% and 46\%, so more instances never reached CPLEX. The median speed-up rose from 6.5 to 17 in distribution and from 7.0 to 24 on the Nasdaq-100 instances, the mean speed-up from 5.9 to 7.9 and from 8.2 to 12, and the mean gap fell from 0.83\% to about 0.6\%. With verification the sampled pipeline kept every portfolio within its threshold at the same median speed-up, but its mean speed-up stayed below two because the instances that fail the certificate still require a full solve. Sampling cannot help on the three instances where no sampled support was feasible, so the unverified pipeline still returned the same 24\% worst case there.
+
+\lead{Where the instances go.} Table~\ref{tab:paths} follows the sampled pipeline with a 1\% threshold through its three routes, and Figure~\ref{fig:pipe}(a) shows the time of each instance against that of CPLEX. In distribution, 27\% of the portfolios from the QP layer were certified within 1\% and returned after a median of 15 milliseconds, and 90\% of these were already optimal. The other 73\% went to the fix-and-solve repair, which returned the optimum on 91\% of them in a median of 0.18 seconds and a mean of 0.34 seconds. These were the harder instances: CPLEX needed a mean of 1.9 seconds on them, against 0.35 seconds on the accepted ones. One instance, whose fixed problem was infeasible, required a full solve. The Nasdaq-100 instances followed the same pattern with fewer acceptances (17\%). On the larger universes 71\% of the portfolios were accepted, because the relaxation bound is tight there, but only 9\% of those were exactly optimal, since a 1\% certificate accepts portfolios that are close to the optimum without being equal to it. Every repaired portfolio at these sizes was optimal. Overall the pipeline returned the optimum on 91\% of the in-distribution and Nasdaq-100 instances, more often than CPLEX with a 1\% stopping gap (89\% and 76\%), in a median of 0.12 and 0.23 seconds. It was 4.6 and 4.3 times faster than CPLEX at a 0.01\% gap in the median and 5.7 and 7.6 times faster in the mean, and it was not slower than CPLEX on any instance. Its worst case is the same full-level instance as before, at a 24\% gap.
+
+\begin{table}[H]
+\centering
+\caption{The routes taken by the pipeline with 16 sampled supports, a 1\% acceptance threshold, and a fix-70\% repair (not verified). ``Share'' is the share of instances that took the route, ``optimal'' the share of those instances whose portfolio was within 0.01\% of the reference, and ``median'' and ``mean'' the end-to-end times of the route, including the network, the QP layer, and the relaxation. The last row gives CPLEX's time on the same instances.}
+\label{tab:paths}
+\gentable{pipeline_paths}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{pipeline}
+\caption{(a) Time of the pipeline with 16 sampled supports and a 1\% threshold against the time of CPLEX on each instance, by the route the instance took; the solid line marks equal time and the dotted line a speed-up of 10. (b) Distribution of the per-instance speed-up of the verified pipeline at a 2\% threshold on the in-distribution and Nasdaq-100 instances, with the relaxation bound and with the flipped-region certificate (Section~\ref{sec:certificate}).}
+\label{fig:pipe}
+\end{figure}
+
+\lead{Choice of threshold.} Table~\ref{tab:sweep} repeats the same pipeline at six thresholds between 0.01\% and 5\%. On the in-distribution and Nasdaq-100 instances, thresholds below 1\% changed little. The relaxation bound lies about 1.5\% below the optimum on these instances, so few candidates can be certified at a tighter threshold, and the pipeline reduces to fix-and-solve with a median speed-up of about 3.3 and 93\% to 94\% of the portfolios optimal. On the larger universes the bound is tight and the threshold is the main setting. At 0.1\% or less every portfolio was optimal at a median speed-up of 3.4 to 3.5; at 0.5\%, 71\% were optimal at 3.9; at 1\%, every portfolio was within 0.81\% of the optimum at a median speed-up of 30, but only 35\% were exactly optimal. At 5\% the pipeline is fastest everywhere, with median speed-ups of 15 to 45, but only 83\% of all portfolios were within 1\% of the optimum. The worst case, the 24\% gap, was the same at every threshold, because it comes from the repair and not from the acceptance step; only verification removes it. On the larger universes the measured shares of accepted portfolios (35\%, 19\%, and 2.5\% at 0.5\%, 0.25\%, and 0.1\%) agreed with the shares predicted beforehand from the recorded candidates and relaxation bounds (35\%, 19\%, and 2\%). The 1\% setting was run in both experiments. Its routes and gaps were identical, but its median speed-ups differed by up to 15\% (4.6 and 4.0 in distribution, 36 and 30 on the larger universes), which indicates the run-to-run variation of the timings.
+
+\begin{table}[H]
+\centering
+\caption{The pipeline of Table~\ref{tab:paths} (16 sampled supports, fix-70\% repair, not verified) at different acceptance thresholds. ``Accepted'' is the share of instances returned after the GNN and the QP layer without calling CPLEX, ``optimal'' the share of all portfolios within 0.01\% of the reference, and ``median'' and ``mean'' the median per-instance speed-up and the ratio of mean times against CPLEX at a 0.01\% gap. Every portfolio was feasible.}
+\label{tab:sweep}
+\gentable{sweep}
+\end{table}
+
+\lead{Candidate and coverage on the larger universes.} Because the relaxation bound is tight on the 200- and 300-asset instances, the candidate and the coverage of the repair matter more there than the threshold alone suggests. The pipeline was therefore repeated on the same 80 instances with the GNN that reads the relaxation as the candidate (16 sampled supports), at four thresholds and five coverages, with CPLEX at a 0.01\% gap timed in the same run (median 1.47 and 2.55 seconds at 200 and 300 assets). The network already solves the relaxation, so the pipeline reuses that solve for the bound, and the end-to-end time counts it once. Because the repair does not depend on the threshold, each coverage's repair was run once per instance and each (threshold, coverage) result was assembled from it. Table~\ref{tab:relaxgrid} and Figure~\ref{fig:relaxgrid} report the results. Every portfolio was feasible, and no fixed problem was infeasible, so no instance needed a full solve.
+
+The relaxation-reading candidate was exactly optimal on 60\% of the instances by itself (48\% at 200 and 73\% at 300 assets), within 0.98\% of the optimum on every one, in a median of 48 milliseconds. As a result, many more candidates were certified than with the plain GNN: 24\%, 84\%, and 92\% at 0.1\%, 0.5\%, and 1\%, against 2.5\%, 35\%, and 71\%. At 1\% the pipeline returned the optimum on 68\% of the instances instead of 35\%, with a largest gap of 0.43\% instead of 0.81\%, at a median speed-up of 41. At 0.5\% it returned the optimum on 75\% of the instances, every portfolio within 0.26\%, at a median speed-up of 37, where the plain GNN gave 3.9. On the 300-asset instances every candidate was certified at 0.5\% and 1\%, so at those thresholds the coverage did not matter.
+
+The coverage decides the speed of the repair. With the 0.01\% threshold, where every instance is repaired, the median speed-up of the pipeline rose from 1.7 at 30\% coverage to 2.4, 3.8, 5.3, and 8.4 at 50\%, 70\%, 80\%, and 90\%. Quality held up to 80\%: the repair returned the optimum on every instance up to 70\% coverage, on 99\% at 80\% (one instance, 0.013\% from the optimum), and on 92.5\% at 90\%, with a largest gap of 0.12\%. The gain from fixing more grew with the size of the universe (Figure~\ref{fig:relaxgrid}(a)). The median speed-up of the repair alone at 70\%, 80\%, and 90\% coverage was 3.9, 5.4, and 9.3 at 200 assets and 4.5, 6.4, and 12.0 at 300 assets. A fixed coverage leaves a number of free binaries that grows in proportion to $N$, so the repair's time grows with the full problem's, and only a higher coverage widens the gap. At these sizes, a 0.1\% threshold with 80\% coverage returned the optimum on 97.5\% of the instances, with no portfolio more than 0.034\% from it, at a median speed-up of 5.8 and a mean of 6.7, compared with 3.4 and 3.7 for the plain GNN pipeline at 0.1\% and 70\%. These settings were chosen on the same instances on which they are reported (Section~\ref{sec:limitations}). The grid is not verified. At the 1\% threshold with 70\% coverage, verifying the repaired portfolios with the flipped-region certificate changed no returned portfolio and required no full solve at either size, while the relaxation bound required two (Table~\ref{tab:relaxpipe}).
+
+\begin{table}[H]
+\centering
+\caption{The pipeline with the relaxation-reading GNN as candidate (16 sampled supports, not verified) on the 40 instances with 200 assets and 40 with 300, by fix-and-solve coverage (rows) and acceptance threshold (column groups, with the share of candidates certified without calling CPLEX). ``Optimal'' is the share of portfolios within 0.01\% of the reference, and ``median'' and ``mean'' the median per-instance speed-up and the ratio of mean times against CPLEX at a 0.01\% gap timed in the same run. Every portfolio was feasible and no instance required a full solve.}
+\label{tab:relaxgrid}
+\gentable{relax_grid}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{relax_grid}
+\caption{The pipeline of Table~\ref{tab:relaxgrid}. (a) Median speed-up of the fix-and-solve repair alone over CPLEX, by coverage, at 200 assets (dotted) and 300 assets (solid). (b) Share of optimal portfolios by coverage at each acceptance threshold, over both sizes.}
+\label{fig:relaxgrid}
+\end{figure}
+
+\lead{The relaxation-reading candidate on every test set.} The pipeline of Table~\ref{tab:paths} (16 samples, 1\% threshold, fix-70\% repair) was also run with the GNN that reads the relaxation as the candidate on the in-distribution and Nasdaq-100 instances, again with CPLEX timed in the same run. On the Nasdaq-100 instances this is the synthetic-only network, because no version of it was fine-tuned on real data; the plain pipeline uses the fine-tuned GNN. Table~\ref{tab:relaxpipe} compares the two candidates stage by stage, taking the 200- and 300-asset instances from the grid above. The relaxation-reading candidate was exactly optimal by itself more often on every set (63\%, 58\%, 48\%, and 73\% in distribution, on the Nasdaq-100 instances, and at 200 and 300 assets, against 45\%, 24\%, 10\%, and 2.5\%). It was also certified more often: 31\% against 27\% in distribution, 30\% against 17\% on the Nasdaq-100 instances, and 85\% and 100\% against 57.5\% and 85\% at 200 and 300 assets. Of the certified candidates, 96\%, 90\%, 56\%, and 72.5\% were exactly optimal, against 90\%, 82\%, 17\%, and 3\%. The pipeline therefore returned the optimum more often on every set: 96\% against 91\% in distribution, 92\% against 91\% on the Nasdaq-100 instances, and 62.5\% and 72.5\% against 52.5\% and 17.5\% at 200 and 300 assets. Its median end-to-end time was lower on every set (0.10 against 0.12 seconds, 0.20 against 0.23 seconds, 36 against 41 milliseconds, and 54 against 60 milliseconds), even though the network's own relaxation solve is now on the path of every instance. The median speed-ups are similar on the first two sets (4.1 against 4.6 and 4.0 against 4.3), but CPLEX was faster in this run than in the earlier one (a median of 0.43 against 0.51 seconds in distribution), so the difference is within the run-to-run variation noted above. At 200 assets the median speed-up rose from 18 to 31 and the mean from 6.4 to 15. At 300 assets the medians were both about 50, but the mean rose from 21 to 56, because the 15\% of instances that the plain candidate sent to the repair were now all certified.
+
+The improvement does not extend to the worst case. In distribution, three portfolios were more than 1\% from the optimum, against six with the plain candidate, but the largest gap rose from 24\% to 76\%. Both come from the same instance. The relaxation-reading candidate admitted no feasible portfolio there, and the fixings of the repair exclude the optimum, as with the plain network. As before, only verification removes this case. On one instance (0.7\%) the fixed problem was infeasible and the pipeline needed a full solve, which made it slower than CPLEX there.
+
+\lead{Verifying the relaxation-reading pipeline.} The same pipeline was run again on all four sets with the repaired portfolio verified, once against the relaxation bound and once against the flipped-region certificate of Section~\ref{sec:certificate}, with CPLEX timed in the same run (the last two rows of each group in Table~\ref{tab:relaxpipe}). The flipped-region certificate was much faster than the relaxation bound at nearly the same quality. Both returned a portfolio within 1\% of the optimum on every instance and removed the tail. The three in-distribution portfolios that the unverified pipeline left 2.5\%, 11\%, and 76\% from the optimum were all sent to a full solve and returned optimal. With both bounds the largest gap was 0.42\% in distribution and 0.11\% on the Nasdaq-100 instances. The two bounds returned the same portfolios in distribution, 98.7\% of them optimal. On the Nasdaq-100 instances 95\% were optimal with the flipped-region certificate and 97\% with the relaxation bound, because the certificate accepted two repaired portfolios that were within 0.11\% of the optimum but not equal to it. The difference is the cost. The relaxation bound is looser than 1\% on most of these instances, so it sent 67\% of the instances in both sets to a full solve, although almost every repaired portfolio was already optimal. The pipeline was then no faster than CPLEX in the median (1.0 on both sets) and slower than CPLEX on half of the instances. The flipped-region certificate proved most repaired portfolios within the threshold and cut the full solves to 35\% and 24\%. That gave median times of 0.16 and 0.23 seconds and median speed-ups of 2.9 and 3.4, and the pipeline was slower than CPLEX on 23\% and 11\% of the instances. The mean speed-up remained 1.4 and 1.5 (1.2 with the relaxation bound), because the instances that still fail the certificate are the hardest ones. On the larger universes verification cost almost nothing. At 300 assets every candidate was certified before the repair, so all three variants returned the same portfolios at a median speed-up of 51. At 200 assets the relaxation bound sent the 2 of 40 instances whose repair it could not certify to a full solve, which lowered the mean speed-up to 9.3. The flipped-region certificate certified both, so it returned the same portfolios as the unverified pipeline: 62.5\% optimal, every portfolio within 0.42\%, at median and mean speed-ups of 33 and 15. Compared with the plain GNN in the same verified configuration (Table~\ref{tab:cert}, 1\% threshold, flipped region), the relaxation-reading candidate returned the optimum more often in distribution (98.7\% against 97.3\%) and on the larger universes (67.5\% against 35\%), at a similar or higher median speed-up (2.9 against 2.6 in distribution and 3.4 against 2.7 on the Nasdaq-100 instances, from separate runs).
+
+\lead{No variant is best in every respect.} The three variants in Table~\ref{tab:relaxpipe} trade speed against quality, and none is best on every measure.
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em,topsep=0.3em]
+\item \emph{Unverified.} This is the fastest variant. It had median speed-ups of 4.1 and 4.0 and mean speed-ups of 5.7 and 7.9 in distribution and on the Nasdaq-100 instances, and it was slower than CPLEX on only one instance. It calls a full solve only when the fixed problem is infeasible, so its cost is that of the network, the relaxation, and one small mixed-integer solve. It has the weakest quality: it returned the optimum least often (96\% and 92\%), it certifies only the accepted portfolios, and its largest gap was 76\%.
+\item \emph{Verified, relaxation bound.} This variant has the best quality. Every portfolio was within 0.42\% of the optimum, and it had the highest share of optimal portfolios (98.7\% and 97\%). The check needs no computation beyond the relaxation that the network already solves. It is also the slowest variant: its median speed-up was 1.0, its mean speed-up was 1.2, and it was slower than CPLEX on half of the instances, because the loose bound sends two thirds of the instances to a full solve. At that speed, CPLEX alone gives the exact optimum on every instance in about the same time.
+\item \emph{Verified, flipped-region certificate.} This variant lies between the other two. It gives the same guarantee and the same largest gaps as the relaxation bound. Its share of optimal portfolios was the same in distribution (98.7\%) and slightly lower on the Nasdaq-100 instances (95\% against 97\%). Its median speed-ups were 2.9 and 3.4, about three times those with the relaxation bound. Its mean speed-up of 1.4 and 1.5 is still far below that of the unverified pipeline, and it was slower than CPLEX on 23\% and 11\% of the instances.
+\end{itemize}
+On the larger universes the three variants differ little. All returned the same portfolios, and only the relaxation bound needed full solves (two at 200 assets, which lowered its mean speed-up there). The choice therefore depends on the use. The unverified pipeline suits high throughput when an occasional poor portfolio can be tolerated or checked afterwards. The flipped-region certificate suits applications where every portfolio must be within the threshold and a median speed-up is still wanted. The relaxation bound adds little over solving with CPLEX directly.
+
+\lead{Where infeasibility arises.} No returned portfolio was infeasible on any set with either candidate, so infeasibility arose only at the two intermediate stages. In the first stage the QP layer found no feasible portfolio on any of the 16 sampled supports. This happened on 12 in-distribution instances with the plain candidate and 7 with the relaxation-reading one, on the same 4 Nasdaq-100 dates with both, and never at 200 or 300 assets. Ten of the 12 and all 7 in distribution, and all 4 Nasdaq-100 dates, were at the full constraint level, mostly with 50 assets. An infeasible candidate cannot be certified, so all of them went to the repair, which returned the optimum on 6 of the 12 and 6 of the 7 in distribution, and on 3 and 4 of the 4 Nasdaq-100 dates. The rest were feasible but suboptimal, because the fixings excluded the optimum. In the second stage the fixed problem was infeasible on a single in-distribution instance, the same with both candidates, and the full solve then returned the optimum. In the coverage grid on the larger universes, no fixed problem was infeasible at any coverage from 30\% to 90\%. The large gaps of the pipeline therefore come from the fixings of the repair, not from infeasibility.
+
+\begin{table}[H]
+\centering
+\caption{The pipeline of Table~\ref{tab:paths} (16 sampled supports, 1\% threshold, fix-70\% repair) with the plain GNN and with the GNN that reads the relaxation as the candidate. The first two rows of each group are not verified. In the last two, the GNN-relax pipeline verifies the repaired portfolio against the relaxation bound or the flipped-region certificate (Section~\ref{sec:certificate}) and solves the full problem if it is more than 1\% above it. These rows use the same candidate as the row above them, so their candidate columns are left blank, and they come from a separate run with its own CPLEX timings. Under ``candidate'', ``infeasible'' is the number of instances on which the QP layer found no feasible portfolio on any sampled support, and ``optimal'' the share on which the candidate alone was within 0.01\% of the reference. Under ``route'', ``accepted'' is the share certified without calling CPLEX, and ``full solve'' the number of instances on which CPLEX solved the full problem, because the fixed problem was infeasible or, in the verified rows, because the repaired portfolio could not be certified. Under ``returned portfolio'', ``optimal'' is the share within 0.01\% of the reference. ``Median time'' is the end-to-end time, and the speed-ups are the median per-instance speed-up and the ratio of mean times against CPLEX at a 0.01\% gap, timed in the same run as each pipeline. On the Nasdaq-100 instances the plain GNN is the fine-tuned network and the relaxation-reading GNN was trained on synthetic data only. Every returned portfolio was feasible.}
+\label{tab:relaxpipe}
+\gentable{relax_pipeline}
+\end{table}
+
+These results identify the remaining bottleneck as the lower bound, not the network or the repair. Section~\ref{sec:certificate} replaces the relaxation bound with a tighter certificate.
+
+\subsection{Tightening the Certificate}\label{sec:certificate}
+
+The verified pipeline sends a repaired portfolio to CPLEX whenever its objective is more than the threshold above the lower bound, even if the portfolio is already optimal. A tighter bound therefore removes full solves without changing any portfolio that is returned. Four candidate bounds were computed on the instances of Table~\ref{tab:pipe} and compared with the optimum (Table~\ref{tab:bounds}).
+
+\begin{table}[H]
+\centering
+\caption{Lower bounds on the optimal tracking variance. ``Median gap'' is the median of $(f^\ast - L)/f^\ast$ for the optimum $f^\ast$, ``proves opt.'' the share of instances on which $L$ is within 0.01\% of the optimum, and ``time'' the median time to compute $L$. The flipped-region certificate is computed after the fix-and-solve repair (70\% coverage, top-$K$ network); its time is that of the additional relaxation solve.}
+\label{tab:bounds}
+\gentable{bounds}
+\end{table}
+
+\lead{Stronger relaxations do not help.} The continuous relaxation of the perspective model was 1.72\% below the optimum in the median in distribution, 1.41\% on the Nasdaq-100 instances, and 0.17\% with 200 or 300 assets. Adding CPLEX's cutting planes at the root node changed these numbers by at most 0.03 percentage points and took ten times as long as the relaxation, 0.12 to 0.20 seconds. The perspective model is already the convex hull of each asset's term, so the general-purpose cuts find little to remove. Running branch-and-cut for 0.3 seconds lowered the median gap to 1.07\% and proved the optimum on 23\% of the in-distribution instances, but on the Nasdaq-100 instances it proved the optimum on only 1\%, and its cost is a large part of the time CPLEX needs to solve the problem outright.
+
+\lead{The flipped-region certificate.} The repair step already contains most of the information needed for a stronger bound. When CPLEX solves the fixed problem, it proves that the repaired portfolio is optimal, to its stopping gap, among all portfolios that agree with the fixed decisions, with a lower bound $L_{\text{in}}$. Any better portfolio must reverse at least one of those decisions. If $F_0$ and $F_1$ are the assets fixed out of and into the portfolio, every such portfolio satisfies
+\begin{equation}
+\sum_{i \in F_0} z_i + \sum_{i \in F_1} (1 - z_i) \ge 1,
+\end{equation}
+and the continuous relaxation of the perspective model with this one additional row gives a lower bound $L_{\text{out}}$ on that region. Together, $L = \max\{L_{\text{relax}}, \min\{L_{\text{in}}, L_{\text{out}}\}\}$ is a valid lower bound on the optimum. It costs one more relaxation solve, which the pipeline makes only when the relaxation bound alone fails the check. With 70\% coverage this certificate proved the repaired portfolio optimal on 66\% of the in-distribution instances, 74\% of the Nasdaq-100 instances, and all of the larger instances, for an extra 12 to 54 milliseconds. A likely reason is that the network is confident about the decisions the relaxation also prefers strongly, so reversing any of them, even fractionally, costs more than the remaining gap. The certificate is weak when the added row can be satisfied by moving many fixed variables by a small amount each, and those were the instances on which it failed.
+
+\lead{End-to-end effect.} Table~\ref{tab:cert} repeats the verified pipeline with the 16-sample candidate, once with each bound, timed in the same run. The returned portfolios are the same whenever the relaxation bound already certifies them, and the largest gap stayed within the threshold in every case. At the 2\% threshold the flipped-region certificate reduced the share of instances that required a full solve from 49\% to 29\% in distribution and from 38\% to 18\% on the Nasdaq-100 instances. The median speed-up rose from 1.9 to 3.4 and from 2.3 to 2.8, and the share of instances on which the pipeline was slower than CPLEX fell from 37\% to 25\% and from 29\% to 9\%. Of the returned portfolios 89\% and 86\% were optimal and none was more than 1\% from the optimum. The effect is largest at the 1\% threshold, where the relaxation bound is looser than the threshold on most instances: full solves fell from 67\% to 31\% and from 67\% to 21\%, and the median speed-up rose from about 1 to 2.6 on both sets. At the 5\% threshold most candidates are accepted before the repair, so the certificate changed little. On the larger universes the relaxation bound is already tight, and the only change was at the 1\% threshold, where the last 2.5\% of full solves disappeared. Figure~\ref{fig:pipe}(b) shows where the gain comes from. The two distributions differ only below a speed-up of about four, among the instances that reach the repair; above it the instances are accepted before the repair and the certificate is never computed. The replay in which the recorded portfolios were combined with the measured bounds had predicted a median speed-up of 3.0 at the 1\% threshold in distribution; the direct measurement gave 2.6. The same comparison with the relaxation-reading candidate at the 1\% threshold (Table~\ref{tab:relaxpipe}) gave the same result. The flipped-region certificate returned portfolios of the same quality as the relaxation bound and halved the full solves or better (from 67\% to 35\% in distribution and from 67\% to 24\% on the Nasdaq-100 instances), and it raised the median speed-up from 1.0 to 2.9 and 3.4.
+
+\begin{table}[H]
+\centering
+\caption{The verified pipeline (16 sampled supports, fix-70\% repair) with the relaxation bound and with the flipped-region certificate. ``Full solve'' is the share of instances that required a full CPLEX solve, ``max gap'' the largest gap to the optimum, ``median'' the median per-instance speed-up over CPLEX at a 0.01\% gap, and ``mean'' the ratio of the mean times. Every returned portfolio was feasible.}
+\label{tab:cert}
+\gentable{certificate}
+\end{table}
+
+\lead{What remains.} The mean speed-up on the in-distribution and Nasdaq-100 instances rose only to 1.2--1.5 and 1.3--1.7 (1.4 and 1.5 with the relaxation-reading candidate). The instances that still fail the certificate are among the hardest, where CPLEX is slowest, and on them the pipeline pays for the repair and then for the full solve, up to 1.9 times CPLEX's time. Two changes could bound this worst case. The full solve could be given a time limit, returning the best portfolio with its certified gap, or it could be restricted to the flipped region with the repaired portfolio as the incumbent. Neither was tested.
+
+\subsection{Conditioning and Sensitivity}\label{sec:sensitivity}
+
+This experiment separates two sources of instability: the sensitivity of the optimization problem itself, and any additional sensitivity introduced by a learned method. Each of 240 base instances with 100 assets was perturbed in its factor exposures, its covariance estimates, or its exposure targets, at relative sizes of 1\% and 5\%. Both the base and the perturbed instance were solved by CPLEX, by the GNN with the QP layer, and by the GNN with trust-region search, and the relative change in the weights, $S = \norm{w(\theta') - w(\theta)}_2 / \norm{w(\theta)}_2$, was recorded for each method. The value of $S$ for CPLEX is the sensitivity of the exact optimum and therefore belongs to the problem.
+
+\lead{The problem is sensitive on its own.} Table~\ref{tab:sens} shows that a 5\% perturbation of the exposures or of the covariance moves the optimal weights by about 2\% in the median and replaces a held name in roughly half of the cases. Exposure targets are far more influential: shifting them by 5\% of a loading standard deviation, which is comparable to the width of the bands, moves the optimal weights by 22\% and replaces 1.3 names on average. Estimation error in the exposures also has a direct cost in feasibility. After a 1\% perturbation of the loadings, only half of the previously optimal portfolios still satisfy the exposure bands, although the size of the violation is small.
+
+\begin{table}[H]
+\centering
+\caption{Sensitivity to input perturbations (100-asset instances, factor level). $S$ is the median relative change in the weights and ``names'' the mean number of names replaced, over 240 base instances. ``Mismatch'' is the median distance, in loading standard deviations, by which the unperturbed optimum falls outside the exposure bands of the perturbed instance, and ``still feasible'' the share of unperturbed optima that remain feasible.}
+\label{tab:sens}
+\gentable{sensitivity}
+\end{table}
+
+\lead{The network adds little sensitivity of its own.} The median change of the GNN's portfolio is nearly the same as that of the exact optimum for every type and size of perturbation, and the median ratio of the two is 1.00. The network changes its selection of names less often than the optimum does (0.21 names against 0.53 for a 5\% exposure perturbation), because its ranking of assets varies smoothly with the inputs, whereas the optimum can jump between supports of nearly equal value. Agreement for individual instances is weaker than agreement in the median. The correlation between $\log S$ of the network and of the optimum is 0.65, and Figure~\ref{fig:sens}(c) shows that the network moves more than twice as much as the optimum in 19\% of the cases and less than half as much in 21\%. The hybrid follows the optimum closely, with a correlation of 0.95. The accuracy of the network was not degraded by the perturbations to a meaningful degree: its mean gap was 3.2\% on the base instances and 4.1\% on the perturbed ones, and every portfolio it returned for a perturbed instance was feasible for that instance.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{sensitivity}
+\caption{Median change in weights (a) under a 5\% perturbation of the exposures along the collinearity ladder and (b) under a 5\% perturbation of the covariance along the factor-spectrum ladder. (c) Change of the network's portfolio against the change of the exact optimum for every perturbed instance; points on the dotted line move equally.}
+\label{fig:sens}
+\end{figure}
+
+\lead{Conditioning.} Table~\ref{tab:cond} varies the two conditioning parameters while holding all other random draws fixed. Raising the correlation between loading columns from 0 to 0.98 increased $\kappa(B)$ from 2 to 18, and widening the factor spectrum increased $\kappa(\Sigma_f)$ from 25 to more than 5,000. Neither change made the optimum measurably more sensitive, and the condition number of the KKT system of the optimal support stayed between 157 and 184 throughout. The explanation is that the idiosyncratic variances form a positive diagonal in $\Sigma$, which keeps the reduced problem well conditioned regardless of the factor part. One rung is an exception that we cannot fully explain: with uncorrelated loadings, covariance perturbations moved the weights by 16\% in the median for both CPLEX and the network, against 2\% to 3\% elsewhere. The quantity that did predict sensitivity is the Jacobian of the optimal weights with respect to the active exposure targets, computed from the KKT system as in OptNet \cite{optnet}. Its norm has a rank correlation of 0.42 with $S$ under exposure perturbations and 0.34 under target perturbations, while the condition numbers of $B$, $\Sigma_f$, and the KKT matrix have rank correlations between $-0.21$ and $0.09$.
+
+\begin{table}[H]
+\centering
+\caption{Conditioning ladders (30 paired instances per rung). $\kappa$ denotes a 2-norm condition number, $\|J\|$ the norm of the Jacobian of the optimal weights with respect to the active exposure targets, and $S$ the median change in weights under a 5\% perturbation of the stated input, for the exact optimum and for the GNN with the QP layer. ``GNN gap'' is the mean objective gap of the GNN with the QP layer on the unperturbed instances.}
+\label{tab:cond}
+\gentable{conditioning}
+\end{table}
+
+\subsection{Runtime and Generalization}\label{sec:runtime}
+
+Table~\ref{tab:rt} compares all methods on 150 in-distribution test instances (25 for each combination of size and constraint level), Table~\ref{tab:scaling} shows how their time grows with the problem, and Figure~\ref{fig:rt} summarizes both. A sample of 72 of these runs was re-timed afterwards on an otherwise idle machine, and the recorded times agreed with the re-timed ones to within 4\% in the median.
+
+\begin{table}[H]
+\centering
+\caption{All methods on the in-distribution test set (50 and 100 assets, all constraint levels). Time is the median wall-clock time of the complete method on one thread.}
+\label{tab:rt}
+\gentable{runtime_test}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{runtime}
+\caption{(a) Median run time against universe size. Universes of 200 and 300 assets were never seen in training. (b) Median time against mean gap on the in-distribution test set.}
+\label{fig:rt}
+\end{figure}
+
+\lead{Network alone.} The GNN with the QP layer took a median of 4 milliseconds, about 100 times less than CPLEX at a 0.01\% gap (0.53 seconds), 80 times less than CPLEX at a 1\% gap, and 20 times less than CPLEX at a 5\% gap. It returned a feasible portfolio on 87\% of the instances, with a mean gap of 7.3\%, and was within 1\% of the optimum on 27\% of them. Sampling 16 supports doubled the time to 9 milliseconds and raised these numbers to 92\%, 2.2\%, and 66\%. The GNN that reads the relaxation was within 1\% on 75\% of the instances in 20 milliseconds with 16 samples, and its mean gap of 1.4\% is the best of the methods that do not use branch-and-bound. CPLEX at a 5\% gap remains the stronger choice when about 0.1 seconds is acceptable: it is always feasible and was within 1\% on 79\% of the instances.
+
+\lead{Hybrids.} Fix-and-solve with 70\% coverage returned a feasible portfolio on 99.3\% of the instances and was within 1\% of the optimum on 95\% of them in a median of 0.15 seconds, 3.3 times faster than CPLEX. With 50\% coverage it was within 1\% on 99\% of them in 0.24 seconds. Neither the trust region nor the MIP start reduced the time.
+
+\lead{Scaling.} Between 50 and 300 assets the median time of CPLEX grew by a factor of 7, from 0.38 to 2.7 seconds, while the GNN with the QP layer grew from 3.9 to 5.4 milliseconds. Its median speed-up over CPLEX therefore increased from about 100 times at 100 assets to 320 times at 200 and 500 times at 300 assets. The QP layer solves a problem whose size is the number of held names, and the network's cost is linear in the number of assets, so the network-only path scales much better than branch-and-bound. Fix-and-solve kept a speed-up of 3.7 to 3.9 times at the larger sizes. The full constraint level slows every method that calls CPLEX by a factor of seven or more relative to the basic level.
+
+\begin{table}[H]
+\centering
+\caption{Median time by universe size (factor level) and by constraint level (100 assets).}
+\label{tab:scaling}
+\gentable{runtime_scaling}
+\end{table}
+
+\lead{Generalization.} Table~\ref{tab:gen} reports the methods on instances that differ from the training data. The GNN was trained only on 50 and 100 assets, but on 200 and 300 assets it was feasible on every instance, with mean gaps of 2.1\% and 1.1\% with one support and 0.7\% and 0.5\% with 16 samples. The gaps are smaller than in distribution because these instances are at the factor level and have more names to hold, so a single wrong name costs less. The MLP cannot be applied to these sizes at all. On strongly collinear loadings, on larger cardinality limits, and in a high-volatility regime with a concentrated benchmark, the GNN stayed feasible on 98\% to 100\% of the instances with mean gaps between 1.8\% and 6.8\%, close to its in-distribution performance, while the MLP's gap ranged from 19\% to 42\%. The GNN that reads the relaxation stayed below 0.4\% in every shifted setting, and fix-and-solve with 70\% coverage stayed within 0.04\% of the optimum. The in-distribution set is harder than the shifted sets because it contains the 50-asset and full-level instances, so the comparison shows that the network did not degrade under the shifts, not that it improved.
+
+\begin{table}[H]
+\centering
+\caption{Generalization. Share of feasible portfolios and mean gap on the in-distribution test set, on larger universes, and on three shifted distributions.}
+\label{tab:gen}
+\gentable{generalization}
+\end{table}
+
+\lead{Real market data.} Table~\ref{tab:real} applies the methods to Nasdaq-100 instances from July 2025 onward. A GNN trained only on synthetic data was feasible on 93\% of them with a mean gap of 11.1\% using one support and 5.0\% using 16 samples. Fine-tuning it on Nasdaq-100 instances from the earlier year lowered these to 8.1\% and 3.2\%. The relaxation features helped more than fine-tuning: the synthetic-only GNN-relax reached a mean gap of 1.3\%. The hybrids transferred without loss. Fix-and-solve with 50\% coverage on the fine-tuned network solved every Nasdaq-100 instance optimally in 0.35 seconds, against 0.73 seconds for CPLEX. The heuristic that holds the largest names performed poorly on real data, with a mean gap of 80\%, because the index is dominated by a few large positions whose factor exposures differ from the rest.
+
+\begin{table}[H]
+\centering
+\caption{Nasdaq-100 test instances (July 2025 onward). Networks trained on synthetic data only are compared with the GNN fine-tuned on Nasdaq-100 instances from the earlier period.}
+\label{tab:real}
+\gentable{runtime_real}
+\end{table}
+
+\subsection{Portfolio Performance}\label{sec:backtest}
+
+The last experiment follows research question 6 and compares realized performance. From July 2025 to June 2026, each method built a 25-name portfolio tracking the Nasdaq-100 on 51 weekly rebalance dates, using only information available on each date. The portfolios were held between rebalances and charged 5 basis points on traded value. All dates are after the period used to train the networks. Table~\ref{tab:bt} and Figure~\ref{fig:bt} report the results.
+
+\begin{table}[H]
+\centering
+\caption{Out-of-sample backtest of 25-name tracking portfolios against the Nasdaq-100 with weekly rebalancing and a cost of 5 basis points on traded value. ``Gap to CPLEX'' is the mean objective gap on the rebalance dates.}
+\label{tab:bt}
+\gentable{backtest}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{backtest}
+\caption{(a) Cumulative active return against the index in the factor set-up. (b) Ex-ante tracking error of each method's portfolio on every rebalance date.}
+\label{fig:bt}
+\end{figure}
+
+\lead{Optimization quality.} In the factor set-up all methods face identical instances, so their objectives are directly comparable. CPLEX achieved a mean ex-ante tracking error of 1.76\%. The hybrid returned the same portfolio as CPLEX on every date. The GNN with the QP layer was feasible on every date with a mean ex-ante tracking error of 1.81\%, a mean objective gap of 5.4\%, and it was about 200 times faster than CPLEX (3 milliseconds against 0.64 seconds). The GNN trained only on synthetic data reached 1.83\%. The projection decoder violated an exposure band on 88\% of the dates, and the heuristic that holds the 25 largest names had an ex-ante tracking error of 2.33\%.
+
+\lead{Realized performance.} The realized tracking error was between 4.2\% and 4.5\% for every method, about two and a half times the ex-ante value, and its ordering does not follow the ordering of the optimized objective. CPLEX has the lowest ex-ante and the highest realized tracking error (4.50\%), while the two network portfolios have realized values of 4.26\% and 4.18\%. All portfolios have a realized beta near 0.90 to the index, which points to error in the risk model that is common to all methods and larger than the differences in optimization quality. The benchmark weights in the data are also quarterly snapshots, so each optimizer tracks a slightly stale benchmark. With one year of data these differences in realized tracking error cannot be distinguished from noise. As the proposal anticipated, a better optimum did not imply better realized performance. The one clear realized difference is that the 25 largest names lagged the index by 3.0\% per year, while the optimized portfolios stayed within about one percentage point of it.
+
+\lead{Turnover.} Adding sector bands and a 30\% turnover limit per rebalance (the full set-up) changed little. Annual turnover was about four times the portfolio value for the optimized portfolios in both set-ups, which shows that the weekly turnover limit was rarely binding. The network trained only on synthetic data traded more in the full set-up (6.5 times per year), which suggests its choices were less stable from week to week.

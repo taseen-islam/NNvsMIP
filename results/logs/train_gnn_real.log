@@ -1,0 +1,9 @@
+gnn_real: training
+  gnn/none: 218,050 parameters, 840 training / 160 validation instances, device cpu
+    epoch   0  val bce 0.1044  mse 0.0227  recall@K 0.887  budget 0.047  band 0.011  [3s]
+    epoch   5  val bce 0.0898  mse 0.0189  recall@K 0.907  budget 0.063  band 0.010  [18s]
+    epoch  10  val bce 0.0883  mse 0.0184  recall@K 0.911  budget 0.058  band 0.009  [33s]
+    epoch  15  val bce 0.0921  mse 0.0190  recall@K 0.913  budget 0.063  band 0.010  [46s]
+    epoch  19  val bce 0.0911  mse 0.0189  recall@K 0.910  budget 0.067  band 0.010  [72s]
+   model  train_instances   seconds  best_epoch      bce      mse  support_recall   budget     band
+gnn_real              840 72.962373           7 0.085725 0.018582        0.910988 0.069087 0.010295

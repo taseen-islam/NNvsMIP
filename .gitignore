@@ -1,0 +1,14 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pycache/
+.env
+data/cache/
+.DS_Store
+.claude/
+papers/*_overleaf.zip
+results/figures/
+results/tables/

@@ -1,0 +1,10 @@
+yfinance
+pandas-datareader
+statsmodels
+pandas
+numpy
+torch
+matplotlib
+polars
+itables
+cplex

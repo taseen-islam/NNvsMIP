@@ -37,7 +37,7 @@ from dataclasses import replace
 import numpy as np
 import torch
 
-from experiments.common import Predictor, base_row, load, write_rows
+from experiments.common import Predictor, add_solver_arg, base_row, load, use_solver, write_rows
 from hybrid.methods import (
     SUBMIP,
     bench_topk,
@@ -48,7 +48,7 @@ from hybrid.methods import (
     relax_round,
     warm_start,
 )
-from mip.cplex_solver import solve_mip
+from mip.solver import solve_mip
 from neural_network.decode import decode_project, decode_qp, decode_sample
 from stats.metrics import Outcome, evaluate
 
@@ -112,9 +112,11 @@ def run_instance(dataset: str, inst, lab, models: dict, seed: int) -> list:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--only", default="")
     a = ap.parse_args()
+    use_solver(a)
     torch.set_num_threads(1)
     gnn, mlp, gnn_real, gnn_relax = Predictor("gnn"), Predictor("mlp"), Predictor("gnn_real"), Predictor("gnn_relax")
     rows = []

@@ -35,7 +35,7 @@ import numpy as np
 import torch
 
 from data.synthetic import SynthSpec, generate, perturb
-from experiments.common import label_many, write_rows
+from experiments.common import add_solver_arg, label_many, use_solver, write_rows
 from mip.formulation import band_slack, check, objective
 from stats.metrics import FEAS_TOL, conditioning
 
@@ -90,10 +90,12 @@ def _delta(w0, w1) -> float:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--per-cell", type=int, default=30)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--model", default="gnn")
     a = ap.parse_args()
+    use_solver(a)
 
     cells = base_instances(a.per_cell)
     base, labels, info = label_many([c[3] for c in cells], a.workers, desc="base instances")

@@ -21,10 +21,10 @@ import time
 import numpy as np
 import torch
 
-from experiments.common import Predictor, base_row, load, write_rows
+from experiments.common import Predictor, add_solver_arg, base_row, load, use_solver, write_rows
 from experiments.exp4_runtime import SETS
 from hybrid.methods import SUBMIP, cascade, cascade_fix, fix_and_solve
-from mip.cplex_solver import solve_mip
+from mip.solver import solve_mip
 from mip.formulation import objective
 from dataclasses import replace
 from neural_network.decode import decode_qp, decode_sample
@@ -262,6 +262,7 @@ def run(dataset: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--only", default=",".join(DATASETS))
     ap.add_argument("--verified", action="store_true", help="run only the verified variant")
     ap.add_argument("--sampled", action="store_true", help="run only the 16-sample variants")
@@ -274,6 +275,7 @@ def main() -> None:
     ap.add_argument("--relax-certified", action="store_true",
                     help="run only the GNN-relax 16-sample, 1%%, fix-70%% pipeline, unverified and verified with each certificate")
     a = ap.parse_args()
+    use_solver(a)
     for dataset in a.only.split(","):
         if a.relax_certified:
             run_relax_certified(dataset)

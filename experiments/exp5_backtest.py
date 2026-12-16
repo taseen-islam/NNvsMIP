@@ -40,9 +40,9 @@ import polars as pl
 import torch
 
 from data.real_instances import PANEL, RealMarket, backtest_spec
-from experiments.common import RAW, TRAIN_END, Predictor
+from experiments.common import TRAIN_END, Predictor, add_solver_arg, raw_dir, use_solver
 from hybrid.methods import SUBMIP, bench_topk, predict_and_search
-from mip.cplex_solver import solve_mip
+from mip.solver import solve_mip
 from mip.formulation import check, objective
 from neural_network.decode import decode_project, decode_qp, decode_sample
 from portfolio import backtest, index_portfolio, rebalance_dates, summary
@@ -90,9 +90,11 @@ def make_methods(gnn_real: Predictor, gnn_syn: Predictor) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--every", default="1w")
     ap.add_argument("--cost-bps", type=float, default=5.0)
     a = ap.parse_args()
+    use_solver(a)
     torch.set_num_threads(1)
     panel = pl.read_parquet(PANEL)
     market = RealMarket.load()
@@ -137,11 +139,11 @@ def main() -> None:
                 date_rows.append(row)
             books[(level, name)] = pl.DataFrame(holdings, schema={"Date": pl.Date, "Ticker": pl.String, "Weight": pl.Float64})
             print(f"  {level:6s} {name}: done", flush=True)
-    pd.DataFrame(date_rows).to_csv(RAW / "backtest_dates.csv", index=False)
+    pd.DataFrame(date_rows).to_csv(raw_dir() / "backtest_dates.csv", index=False)
 
     # Keep the holdings, so the realized statistics can be recomputed without re-optimising.
     pl.concat([h.with_columns(setup=pl.lit(level), method=pl.lit(name)) for (level, name), h in books.items()]).write_csv(
-        RAW / "backtest_holdings.csv")
+        raw_dir() / "backtest_holdings.csv")
     summarise(panel, books, dates[0], a.cost_bps)
 
 
@@ -166,11 +168,11 @@ def summarise(panel: pl.DataFrame, books: dict, start, cost_bps: float) -> None:
         returns.append(bt.returns.select("Date", pl.col("Return").alias(f"{level}|{name}")))
     b = as_frame(summary([bench]))
     b.insert(0, "setup", "benchmark")
-    pd.concat(summaries + [b]).to_csv(RAW / "backtest_summary.csv", index=False)
+    pd.concat(summaries + [b]).to_csv(raw_dir() / "backtest_summary.csv", index=False)
     wide = returns[0]
     for r in returns[1:]:
         wide = wide.join(r, on="Date", how="left")
-    wide.sort("Date").write_csv(RAW / "backtest_returns.csv")
+    wide.sort("Date").write_csv(raw_dir() / "backtest_returns.csv")
     print(pd.concat(summaries)[["setup", "Portfolio", "Ann_Return", "Tracking_Error", "Active_Return", "Info_Ratio", "Ann_Turnover"]].to_string(index=False))
 
 

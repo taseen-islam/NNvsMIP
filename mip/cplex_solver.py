@@ -1,5 +1,9 @@
 """CPLEX models of the tracking problem in `formulation.py`.
 
+The models are built from the solver-neutral description in `base.py`
+(`build_spec`); `scip_solver.py` builds the same models in SCIP. Code outside
+`mip/` should import from `mip.solver`, which picks the backend.
+
 Three formulations of the same problem (identical integer-feasible sets and
 optimal values, very different continuous relaxations):
 
@@ -36,16 +40,27 @@ on our instances. Solving a QCP relaxation at every node (`miqcpstrat` 1) with
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 
 import cplex
 import numpy as np
 
-from .formulation import OBJ_SCALE, Instance, objective
+from .base import (  # noqa: F401  (re-exported for code that imports them from here)
+    ALGORITHMS,
+    FORMULATIONS,
+    REFERENCE,
+    CommunityEditionLimit,
+    MIPConfig,
+    ModelBase,
+    ModelSpec,
+    SolveResult,
+    SolverError,
+    build_support_spec,
+    model_size,
+    support_index,
+)
+from .formulation import Instance, objective
 
 INF = cplex.infinity
-FORMULATIONS = ("bigm", "split", "perspective")
-ALGORITHMS = ("bc", "bb")
 
 # CPLEX status codes used below.
 _MIP_OPTIMAL = (101, 102)  # optimal, optimal within tolerance
@@ -61,270 +76,57 @@ RETRY_LADDER = (
 )
 
 
-@dataclass(frozen=True)
-class MIPConfig:
-    """How to solve an instance with CPLEX.
-
-    formulation     "bigm", "split" or "perspective"
-    algorithm       "bc" (branch-and-cut) or "bb" (plain branch-and-bound)
-    time_limit      wall-clock seconds
-    mip_gap         relative optimality gap at which CPLEX stops
-    threads         1 everywhere in this project, so that run times of CPLEX,
-                    the networks and the hybrids are comparable
-    miqcp_strategy  perspective only: 1 = QCP at each node, 2 = outer
-                    approximation, 0 = let CPLEX choose
-    qcp_tol         perspective only: barrier convergence tolerance for QCPs
-    emphasis        CPLEX MIP emphasis (0 balanced, 1 feasibility, 2 optimality, ...)
-    numerical_emphasis  ask CPLEX for extra numerical care (used by the retry ladder)
-    pool            return the distinct supports CPLEX found along the way
-    trajectory      record (time, incumbent, bound) every time the incumbent improves
-    """
-
-    formulation: str = "perspective"
-    algorithm: str = "bc"
-    time_limit: float = 60.0
-    mip_gap: float = 1e-4
-    threads: int = 1
-    miqcp_strategy: int = 1
-    qcp_tol: float = 1e-9
-    emphasis: int = 0
-    numerical_emphasis: bool = False
-    seed: int | None = None
-    pool: bool = False
-    trajectory: bool = False
-
-    @property
-    def label(self) -> str:
-        return f"cplex-{self.formulation}-{self.algorithm}"
+def _bound(v: float) -> float:
+    return INF if v == np.inf else -INF if v == -np.inf else v
 
 
-REFERENCE = MIPConfig(formulation="perspective", algorithm="bc", time_limit=120.0, mip_gap=1e-6, pool=True)
+def _new_cplex() -> cplex.Cplex:
+    c = cplex.Cplex()
+    for stream in (c.set_results_stream, c.set_log_stream, c.set_warning_stream, c.set_error_stream):
+        stream(None)
+    c.objective.set_sense(c.objective.sense.minimize)
+    return c
 
 
-@dataclass
-class SolveResult:
-    """Outcome of one solver call.
-
-    objective   the project's own objective of `w` (not the solver's number);
-                nan if there is no solution
-    bound       best lower bound (MIP), or the optimal value of a relaxation
-    gap         (objective - bound) / |objective|
-    feasible    a solution was returned
-    infeasible  the solver proved that none exists
-    runtime     wall-clock seconds of model construction plus optimisation,
-                summed over retries
-    retries     how many times the solve was repeated after CPLEX error 3019
-                ("failure to solve MIP subproblem": the barrier could not solve
-                a node QCP to the requested cone tolerance)
-    """
-
-    status: str
-    status_code: int
-    w: np.ndarray | None = None
-    z: np.ndarray | None = None
-    objective: float = float("nan")
-    reported_objective: float = float("nan")
-    bound: float = float("nan")
-    gap: float = float("nan")
-    nodes: int = 0
-    runtime: float = 0.0
-    solve_time: float = 0.0
-    det_ticks: float = 0.0
-    proven_optimal: bool = False
-    feasible: bool = False
-    infeasible: bool = False
-    retries: int = 0
-    pool: list = field(default_factory=list)
-    trajectory: list = field(default_factory=list)
+def _load_spec(c: cplex.Cplex, spec: ModelSpec) -> None:
+    """Columns, objective and rows of `spec` into an empty minimisation model."""
+    for blk in spec.blocks:
+        args = dict(blk)
+        for key in ("lb", "ub"):
+            if key in args:
+                args[key] = [_bound(v) for v in args[key]]
+        c.variables.add(**args)
+    c.objective.set_quadratic(spec.quad)
+    c.objective.set_offset(spec.offset)
+    c.linear_constraints.add(lin_expr=spec.rows, senses=spec.senses, rhs=spec.rhs, range_values=spec.rng)
+    for x, s, z in spec.cones:  # x^2 - s z <= 0
+        c.quadratic_constraints.add(quad_expr=[[x, s], [x, z], [1.0, -1.0]], sense="L", rhs=0.0)
 
 
-class CommunityEditionLimit(RuntimeError):
-    """The model exceeds the 1000-variable / 1000-constraint Community Edition limit."""
+class PortfolioModel(ModelBase):
+    """A CPLEX model of one instance (column layout: see `base.build_spec`)."""
 
+    solver = "cplex"
 
-def model_size(inst: Instance, formulation: str = "perspective") -> tuple[int, int]:
-    """(variables, constraints) of the CPLEX model for `inst`. The N cone
-    constraints of the perspective model count toward the Community Edition
-    limit of 1000 constraints, which caps the universe at 300 names for
-    level "factor" and about 190 for level "full"."""
-    n, k = inst.n, inst.k
-    persp = formulation == "perspective"
-    n_var = 2 * n + k + (n if persp else 0) + (n if inst.has_turnover else 0)
-    n_row = k + 2 + 2 * n + inst.m + (2 * n + 1 if inst.has_turnover else 0) + (n if persp else 0)
-    return n_var, n_row
-
-
-class PortfolioModel:
-    """A CPLEX model of one instance.
-
-    Column layout:  x (N) | z (N) | y (k) | s (N, perspective only) | t (N, turnover only)
-    where x is w for "bigm" and the active weight a for "split" / "perspective".
-    """
-
-    def __init__(self, inst: Instance, formulation: str = "perspective", relax: bool = False):
-        if formulation not in FORMULATIONS:
-            raise ValueError(f"formulation must be one of {FORMULATIONS}.")
-        t0 = time.perf_counter()
-        self.inst, self.formulation, self.relaxed = inst, formulation, relax
-        n, k = inst.n, inst.k
-        b, d, R = inst.b, inst.d, inst.R
-        self.ix = list(range(n))
-        self.iz = list(range(n, 2 * n))
-        self.iy = list(range(2 * n, 2 * n + k))
-        nxt = 2 * n + k
-        self.is_ = list(range(nxt, nxt + n)) if formulation == "perspective" else []
-        nxt += len(self.is_)
-        self.it = list(range(nxt, nxt + n)) if inst.has_turnover else []
-
-        c = cplex.Cplex()
-        for stream in (c.set_results_stream, c.set_log_stream, c.set_warning_stream, c.set_error_stream):
-            stream(None)
-        self.cpx = c
-        c.objective.set_sense(c.objective.sense.minimize)
-        S = OBJ_SCALE
-
-        # ---- columns ------------------------------------------------------
-        if formulation == "bigm":
-            c.variables.add(obj=(-2 * S * d * b).tolist(), lb=[0.0] * n, ub=inst.upper.tolist())
-            z_obj = [0.0] * n
-            x_quad = (2 * S * d).tolist()
-        else:
-            c.variables.add(
-                lb=np.minimum(0.0, inst.lower - b).tolist(), ub=np.maximum(0.0, inst.upper - b).tolist()
-            )
-            z_obj = (-S * d * b * b).tolist()  # fixed charge: holding i saves d_i b_i^2
-            x_quad = [0.0] * n if formulation == "perspective" else (2 * S * d).tolist()
-        if relax:
-            c.variables.add(obj=z_obj, lb=[0.0] * n, ub=[1.0] * n)
-        else:
-            c.variables.add(obj=z_obj, types="B" * n)
-        c.variables.add(lb=[-INF] * k, ub=[INF] * k)
-        quad = x_quad + [0.0] * n + [2 * S] * k
-        if self.is_:
-            amax = np.maximum(np.abs(inst.lower - b), np.abs(inst.upper - b))
-            c.variables.add(obj=(S * d).tolist(), lb=[0.0] * n, ub=(amax**2).tolist())
-            quad += [0.0] * n
-        if self.it:
-            c.variables.add(lb=[0.0] * n, ub=[INF] * n)
-            quad += [0.0] * n
-        c.objective.set_quadratic(quad)
-        c.objective.set_offset(float(S * np.sum(d * b * b)))
-
-        # ---- rows ---------------------------------------------------------
-        rows, senses, rhs, rng = [], [], [], []
-
-        def add(ind, val, sense, r, width=0.0):
-            rows.append([ind, val])
-            senses.append(sense)
-            rhs.append(float(r))
-            rng.append(float(width))
-
-        # y_j = R_j'(w - b)
-        for j in range(k):
-            ind, val = self._w_terms(-R[:, j])
-            add(ind + [self.iy[j]], val + [1.0], "E", -R[:, j] @ b)
-        ind, val = self._w_terms(np.ones(n))
-        add(ind, val, "E", 1.0)  # budget
-        add(self.iz, [1.0] * n, "L", inst.K)  # cardinality
-        lo_c = inst.lower if formulation == "bigm" else inst.lower - b
-        up_c = inst.upper if formulation == "bigm" else inst.upper - b
-        for i in range(n):  # min buy-in / max position, switched by z_i
-            add([self.ix[i], self.iz[i]], [1.0, -float(up_c[i])], "L", 0.0)
-            add([self.ix[i], self.iz[i]], [1.0, -float(lo_c[i])], "G", 0.0)
-        for j in range(inst.m):  # factor / alpha / sector bands
-            ind, val = self._w_terms(inst.A[j])
-            lo, hi = inst.lo[j], inst.hi[j]
-            if np.isfinite(lo) and np.isfinite(hi):
-                add(ind, val, "R", lo, hi - lo)
-            elif np.isfinite(lo):
-                add(ind, val, "G", lo)
-            elif np.isfinite(hi):
-                add(ind, val, "L", hi)
-        if self.it:  # t_i >= |w_i - w_prev_i|,  sum t <= 2 * max_turnover
-            for i in range(n):
-                e = np.zeros(n)
-                e[i] = 1.0
-                ind, val = self._w_terms(e, only=i)
-                add(ind + [self.it[i]], [-v for v in val] + [1.0], "G", -inst.w_prev[i])
-                add(ind + [self.it[i]], val + [1.0], "G", inst.w_prev[i])
-            add(self.it, [1.0] * n, "L", 2.0 * inst.max_turnover)
+    def _load(self, spec: ModelSpec) -> None:
+        self.cpx = _new_cplex()
         try:
-            c.linear_constraints.add(lin_expr=rows, senses="".join(senses), rhs=rhs, range_values=rng)
-            for i in range(n) if self.is_ else ():  # a_i^2 <= s_i z_i
-                c.quadratic_constraints.add(
-                    quad_expr=[[self.ix[i], self.is_[i]], [self.ix[i], self.iz[i]], [1.0, -1.0]],
-                    sense="L", rhs=0.0,
-                )  # fmt: skip
+            _load_spec(self.cpx, spec)
         except cplex.exceptions.CplexError as err:  # pragma: no cover
-            raise RuntimeError(f"CPLEX rejected the model: {err}") from err
-        self.build_time = time.perf_counter() - t0
+            raise SolverError(f"CPLEX rejected the model: {err}") from err
 
-    # ---- helpers --------------------------------------------------------- #
-    def _w_terms(self, coef: np.ndarray, only: int | None = None) -> tuple[list, list]:
-        """Columns and coefficients of  sum_i coef_i w_i  in this formulation."""
-        idx = range(self.inst.n) if only is None else [only]
-        if self.formulation == "bigm":
-            return [self.ix[i] for i in idx], [float(coef[i]) for i in idx]
-        b = self.inst.b
-        return (
-            [self.ix[i] for i in idx] + [self.iz[i] for i in idx],
-            [float(coef[i]) for i in idx] + [float(coef[i] * b[i]) for i in idx],
-        )
+    def _set_bounds(self, lower: list, upper: list) -> None:
+        if upper:
+            self.cpx.variables.set_upper_bounds(upper)
+        if lower:
+            self.cpx.variables.set_lower_bounds(lower)
 
-    def weights_from(self, x: np.ndarray, round_z: bool = True) -> tuple[np.ndarray, np.ndarray]:
-        """(w, z) from a full CPLEX solution vector."""
-        n = self.inst.n
-        z = np.asarray(x[n : 2 * n], dtype=float)
-        if round_z:
-            z = np.round(z)
-        w = np.asarray(x[:n], dtype=float) if self.formulation == "bigm" else x[:n] + self.inst.b * z
-        if round_z:
-            w = np.where(z > 0.5, w, 0.0)
-        return w, z
+    def _add_row(self, cols: list, vals: list, sense: str, rhs: float) -> None:
+        self.cpx.linear_constraints.add(lin_expr=[[cols, vals]], senses=sense, rhs=[rhs])
 
-    def full_vector(self, w: np.ndarray, z: np.ndarray) -> list:
-        """Full column vector of a (w, z) pair, for MIP starts."""
-        inst = self.inst
-        x = w if self.formulation == "bigm" else w - inst.b * z
-        parts = [x, z, inst.R.T @ (w - inst.b)]
-        if self.is_:
-            parts.append(x * x)
-        if self.it:
-            parts.append(np.abs(w - inst.w_prev))
-        return np.concatenate(parts).tolist()
-
-    # ---- hooks for the hybrid methods ------------------------------------ #
-    def fix(self, zero=(), one=()) -> None:
-        """Fix inclusion variables: z_i = 0 for `zero`, z_i = 1 for `one`."""
-        zero, one = [int(i) for i in zero], [int(i) for i in one]
-        if zero:
-            self.cpx.variables.set_upper_bounds([(self.iz[i], 0.0) for i in zero])
-        if one:
-            self.cpx.variables.set_lower_bounds([(self.iz[i], 1.0) for i in one])
-
-    def add_trust_region(self, zero, one, delta: int) -> None:
-        """Predict-and-search neighbourhood of Han et al. [2]:
-
-            sum_{i in zero} z_i + sum_{i in one} (1 - z_i) <= delta,
-
-        i.e. at most `delta` of the predicted inclusions may be overturned.
-        """
-        zero, one = [int(i) for i in zero], [int(i) for i in one]
-        if not zero and not one:
-            return
-        self.cpx.linear_constraints.add(
-            lin_expr=[[[self.iz[i] for i in zero] + [self.iz[i] for i in one], [1.0] * len(zero) + [-1.0] * len(one)]],
-            senses="L",
-            rhs=[float(delta - len(one))],
-        )
-
-    def add_start(self, w: np.ndarray, z: np.ndarray) -> None:
-        """Give CPLEX a complete starting solution (a MIP start)."""
+    def _add_start(self, x: list) -> None:
         cols = list(range(self.cpx.variables.get_num()))
-        self.cpx.MIP_starts.add(
-            cplex.SparsePair(ind=cols, val=self.full_vector(np.asarray(w, float), np.asarray(z, float))),
-            self.cpx.MIP_starts.effort_level.auto,
-        )
+        self.cpx.MIP_starts.add(cplex.SparsePair(ind=cols, val=x), self.cpx.MIP_starts.effort_level.auto)
 
     # ---- solve ----------------------------------------------------------- #
     def solve(self, config: MIPConfig = MIPConfig()) -> SolveResult:
@@ -342,6 +144,8 @@ class PortfolioModel:
             p.mip.tolerances.mipgap.set(config.mip_gap)
             p.mip.tolerances.absmipgap.set(1e-9)
             p.emphasis.mip.set(config.emphasis)
+            if config.node_limit is not None:
+                p.mip.limits.nodes.set(config.node_limit)
             if self.formulation == "perspective":
                 p.mip.strategy.miqcpstrat.set(config.miqcp_strategy)
             if config.algorithm == "bb":
@@ -369,7 +173,7 @@ class PortfolioModel:
                     solve_time=time.perf_counter() - t0, runtime=self.build_time + time.perf_counter() - t0,
                     det_ticks=c.get_dettime() - d0,
                 )
-            raise RuntimeError(f"{inst.name}: CPLEX error: {str(err).strip()}") from None
+            raise SolverError(f"{inst.name}: CPLEX error: {str(err).strip()}") from None
         solve_time, ticks = time.perf_counter() - t0, c.get_dettime() - d0
 
         sol = c.solution
@@ -526,54 +330,12 @@ def solve_support_qp(inst: Instance, support, threads: int = 1) -> SolveResult:
     its weight lies in [lower_i, upper_i]; every other name has weight 0.
     """
     t0 = time.perf_counter()
-    sup = np.asarray(support)
-    idx = np.flatnonzero(sup) if sup.dtype == bool else np.unique(sup.astype(int))
-    ns, k = len(idx), inst.k
+    idx = support_index(support)
+    ns = len(idx)
     if ns == 0:
         return SolveResult(status="empty support", status_code=-1, infeasible=True)
-    b, d, R = inst.b, inst.d, inst.R
-    S = OBJ_SCALE
-    c = cplex.Cplex()
-    for stream in (c.set_results_stream, c.set_log_stream, c.set_warning_stream, c.set_error_stream):
-        stream(None)
-    c.objective.set_sense(c.objective.sense.minimize)
-    iw, iy = list(range(ns)), list(range(ns, ns + k))
-    c.variables.add(obj=(-2 * S * d[idx] * b[idx]).tolist(), lb=inst.lower[idx].tolist(), ub=inst.upper[idx].tolist())
-    c.variables.add(lb=[-INF] * k, ub=[INF] * k)
-    quad = (2 * S * d[idx]).tolist() + [2 * S] * k
-    rows, senses, rhs, rng = [], [], [], []
-    for j in range(k):
-        rows.append([iw + [iy[j]], (-R[idx, j]).tolist() + [1.0]])
-        senses.append("E"); rhs.append(float(-R[:, j] @ b)); rng.append(0.0)  # noqa: E702
-    rows.append([iw, [1.0] * ns])
-    senses.append("E"); rhs.append(1.0); rng.append(0.0)  # noqa: E702
-    for j in range(inst.m):
-        lo, hi = inst.lo[j], inst.hi[j]
-        if not (np.isfinite(lo) or np.isfinite(hi)):
-            continue
-        rows.append([iw, inst.A[j, idx].tolist()])
-        if np.isfinite(lo) and np.isfinite(hi):
-            senses.append("R"); rhs.append(float(lo)); rng.append(float(hi - lo))  # noqa: E702
-        elif np.isfinite(lo):
-            senses.append("G"); rhs.append(float(lo)); rng.append(0.0)  # noqa: E702
-        else:
-            senses.append("L"); rhs.append(float(hi)); rng.append(0.0)  # noqa: E702
-    if inst.has_turnover:
-        it = list(range(ns + k, 2 * ns + k))
-        c.variables.add(lb=[0.0] * ns, ub=[INF] * ns)
-        quad += [0.0] * ns
-        wp = inst.w_prev
-        for q, i in enumerate(idx):
-            rows.append([[iw[q], it[q]], [-1.0, 1.0]])
-            senses.append("G"); rhs.append(float(-wp[i])); rng.append(0.0)  # noqa: E702
-            rows.append([[iw[q], it[q]], [1.0, 1.0]])
-            senses.append("G"); rhs.append(float(wp[i])); rng.append(0.0)  # noqa: E702
-        sold = float(wp.sum() - wp[idx].sum())  # names dropped entirely
-        rows.append([it, [1.0] * ns])
-        senses.append("L"); rhs.append(2.0 * inst.max_turnover - sold); rng.append(0.0)  # noqa: E702
-    c.objective.set_quadratic(quad)
-    c.objective.set_offset(float(S * np.sum(d * b * b)))
-    c.linear_constraints.add(lin_expr=rows, senses="".join(senses), rhs=rhs, range_values=rng)
+    c = _new_cplex()
+    _load_spec(c, build_support_spec(inst, idx))
     c.parameters.threads.set(threads)
     c.parameters.barrier.convergetol.set(1e-10)
     t1 = time.perf_counter()

@@ -13,7 +13,7 @@ from __future__ import annotations
 import pandas as pd
 import torch
 
-from experiments.common import RAW, load
+from experiments.common import load, raw_dir
 from experiments.train_models import _subset
 from neural_network.train import TrainConfig, train
 
@@ -38,7 +38,7 @@ def main() -> None:
         rows.append({**g, "best_epoch": best["epoch"], "val_bce": best["bce"], "val_mse": best["mse"],
                      "val_score": best["bce"] + best["mse"], "recall_at_K": best["support_recall"]})  # fmt: skip
         print(rows[-1], flush=True)
-    pd.DataFrame(rows).sort_values("val_score").to_csv(RAW / "mlp_tuning.csv", index=False)
+    pd.DataFrame(rows).sort_values("val_score").to_csv(raw_dir() / "mlp_tuning.csv", index=False)
 
 
 if __name__ == "__main__":

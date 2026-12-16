@@ -1,8 +1,12 @@
-"""Methods that combine inclusion predictions with CPLEX.
+"""Methods that combine inclusion predictions with a MIP solver (CPLEX or SCIP).
 
 Every function takes an instance and the predicted inclusion probabilities `p`
 (from any model) and returns a `stats.metrics.Outcome`. `runtime` covers the
 solver work only; the caller adds network inference time.
+
+Every function also takes `solver` ("cplex" or "scip"). The backend is, first
+match wins: that argument, `config.solver`, the MIP_SOLVER environment
+variable, "cplex" (see `mip.solver`).
 
 Non-learned baselines (no network):
     bench_topk     hold the K largest benchmark names, solve the weight QP
@@ -13,11 +17,11 @@ Learned:
     predict_qp        hold the K most probable names, solve the weight QP
                       (every binary fixed: the Delta = 0, full-coverage limit)
     fix_and_solve     fix the most confident share `coverage` of the binaries
-                      and let CPLEX solve the remaining sub-MIP (Nair et al. [1])
+                      and let the solver finish the remaining sub-MIP (Nair et al. [1])
     predict_and_search  keep all binaries free but allow at most `delta` of the
                       k0 predicted zeros and k1 predicted ones to be overturned
                       (Han et al. [2], Algorithm 1)
-    warm_start        give CPLEX the predict_qp portfolio as a MIP start and
+    warm_start        give the solver the predict_qp portfolio as a MIP start and
                       solve the full problem
     learned_dive      fix binaries in rounds, re-solving the relaxation after
                       each round; variables whose prediction disagrees with the
@@ -37,7 +41,7 @@ import time
 
 import numpy as np
 
-from mip.cplex_solver import MIPConfig, PortfolioModel, solve_mip, solve_relaxation, solve_support_qp
+from mip.solver import MIPConfig, PortfolioModel, solve_mip, solve_relaxation, solve_support_qp
 from mip.formulation import Instance, objective
 from stats.metrics import Outcome
 
@@ -61,24 +65,29 @@ def _from_mip(res, t0: float, **info) -> Outcome:
 
 
 # ---- non-learned baselines ------------------------------------------------ #
-def bench_topk(inst: Instance) -> Outcome:
-    t0 = time.perf_counter()
-    return _from_qp(solve_support_qp(inst, _top(inst.b, inst.K)), t0)
+def _backend(solver: str | None, config: MIPConfig | None = None) -> str | None:
+    """The solver named by the argument, else by the config (None = $MIP_SOLVER / default)."""
+    return solver or (config.solver if config is not None else None)
 
 
-def relax_round(inst: Instance) -> Outcome:
+def bench_topk(inst: Instance, solver: str | None = None) -> Outcome:
     t0 = time.perf_counter()
-    rel = solve_relaxation(inst)
+    return _from_qp(solve_support_qp(inst, _top(inst.b, inst.K), solver=solver), t0)
+
+
+def relax_round(inst: Instance, solver: str | None = None) -> Outcome:
+    t0 = time.perf_counter()
+    rel = solve_relaxation(inst, solver=solver)
     if not rel.feasible:
         return Outcome(w=None, runtime=time.perf_counter() - t0, status=rel.status)
-    res = solve_support_qp(inst, _top(rel.z + 1e-6 * rel.w, inst.K))
+    res = solve_support_qp(inst, _top(rel.z + 1e-6 * rel.w, inst.K), solver=solver)
     return _from_qp(res, t0, bound=rel.bound)
 
 
 # ---- learned -------------------------------------------------------------- #
-def predict_qp(inst: Instance, p: np.ndarray) -> Outcome:
+def predict_qp(inst: Instance, p: np.ndarray, solver: str | None = None) -> Outcome:
     t0 = time.perf_counter()
-    return _from_qp(solve_support_qp(inst, _top(p, inst.K)), t0)
+    return _from_qp(solve_support_qp(inst, _top(p, inst.K), solver=solver), t0)
 
 
 def confident_fixings(p: np.ndarray, K: int, coverage: float) -> tuple:
@@ -92,10 +101,11 @@ def confident_fixings(p: np.ndarray, K: int, coverage: float) -> tuple:
     return zeros, ones
 
 
-def fix_and_solve(inst: Instance, p: np.ndarray, coverage: float = 0.7, config: MIPConfig = SUBMIP) -> Outcome:
+def fix_and_solve(inst: Instance, p: np.ndarray, coverage: float = 0.7, config: MIPConfig = SUBMIP,
+                  solver: str | None = None) -> Outcome:  # fmt: skip
     t0 = time.perf_counter()
     zeros, ones = confident_fixings(p, inst.K, coverage)
-    res = solve_mip(inst, config, fix_zero=zeros, fix_one=ones)
+    res = solve_mip(inst, config, fix_zero=zeros, fix_one=ones, solver=solver)
     return _from_mip(res, t0, fixed=len(zeros) + len(ones))
 
 
@@ -108,21 +118,23 @@ def search_sets(p: np.ndarray, K: int, r0: float, r1: float) -> tuple:
 
 
 def predict_and_search(inst: Instance, p: np.ndarray, r0: float = 0.9, r1: float = 0.5, delta: int = 2,
-                       config: MIPConfig = SUBMIP, start: tuple | None = None) -> Outcome:  # fmt: skip
+                       config: MIPConfig = SUBMIP, start: tuple | None = None,
+                       solver: str | None = None) -> Outcome:  # fmt: skip
     t0 = time.perf_counter()
     zeros, ones = search_sets(p, inst.K, r0, r1)
-    res = solve_mip(inst, config, trust_region=(zeros, ones, delta), start=start)
+    res = solve_mip(inst, config, trust_region=(zeros, ones, delta), start=start, solver=solver)
     return _from_mip(res, t0, k0=len(zeros), k1=len(ones), delta=delta)
 
 
-def warm_start(inst: Instance, p: np.ndarray, config: MIPConfig = SUBMIP) -> Outcome:
+def warm_start(inst: Instance, p: np.ndarray, config: MIPConfig = SUBMIP, solver: str | None = None) -> Outcome:
     t0 = time.perf_counter()
-    qp = solve_support_qp(inst, _top(p, inst.K))
-    res = solve_mip(inst, config, start=(qp.w, qp.z) if qp.feasible else None)
+    solver = _backend(solver, config)
+    qp = solve_support_qp(inst, _top(p, inst.K), solver=solver)
+    res = solve_mip(inst, config, start=(qp.w, qp.z) if qp.feasible else None, solver=solver)
     return _from_mip(res, t0, start_feasible=qp.feasible, start_objective=qp.objective)
 
 
-def learned_dive(inst: Instance, p: np.ndarray, rounds: int = 5) -> Outcome:
+def learned_dive(inst: Instance, p: np.ndarray, rounds: int = 5, solver: str | None = None) -> Outcome:
     """Offline dive on the perspective relaxation.
 
     Each round fixes a batch of binaries to their predicted values and
@@ -141,7 +153,7 @@ def learned_dive(inst: Instance, p: np.ndarray, rounds: int = 5) -> Outcome:
     free = np.ones(n, dtype=bool)  # not yet fixed and still allowed to be fixed
     zeros, ones, solves = [], [], 0
     batch = int(np.ceil(n / rounds))
-    rel = solve_relaxation(inst)
+    rel = solve_relaxation(inst, solver=solver)
     solves += 1
     if not rel.feasible:
         return Outcome(w=None, runtime=time.perf_counter() - t0, status=rel.status, info={"relaxations": solves})
@@ -151,27 +163,29 @@ def learned_dive(inst: Instance, p: np.ndarray, rounds: int = 5) -> Outcome:
         disagree = np.abs(pred[cand].astype(float) - z[cand])
         pick = cand[np.lexsort((-conf[cand], -disagree))][:batch]
         new0, new1 = pick[~pred[pick]].tolist(), pick[pred[pick]].tolist()
-        trial = solve_relaxation(inst, fix_zero=zeros + new0, fix_one=ones + new1)
+        trial = solve_relaxation(inst, fix_zero=zeros + new0, fix_one=ones + new1, solver=solver)
         solves += 1
         free[pick] = False
         if trial.feasible:
             zeros, ones, z = zeros + new0, ones + new1, trial.z
-    res = solve_support_qp(inst, _top(z + 1e-6 * p, K))
+    res = solve_support_qp(inst, _top(z + 1e-6 * p, K), solver=solver)
     return _from_qp(res, t0, relaxations=solves)
 
 
 def cascade(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, threshold: float = 0.02,
-            r0: float = 0.9, r1: float = 0.5, delta: int = 3, config: MIPConfig = SUBMIP) -> Outcome:  # fmt: skip
+            r0: float = 0.9, r1: float = 0.5, delta: int = 3, config: MIPConfig = SUBMIP,
+            solver: str | None = None) -> Outcome:  # fmt: skip
     """Accept-or-repair pipeline.
 
     `candidate` is a feasible portfolio from the solver-free path (network +
     QP layer), or None. One relaxation solve gives a lower bound L; if
     (objective - L) / objective <= threshold the candidate is returned with
-    that certified gap. Otherwise CPLEX searches the trust region around the
+    that certified gap. Otherwise the solver searches the trust region around the
     prediction, warm started from the candidate.
     """
     t0 = time.perf_counter()
-    rel = solve_relaxation(inst)
+    solver = _backend(solver, config)
+    rel = solve_relaxation(inst, solver=solver)
     bound = rel.bound if rel.feasible else np.nan
     if candidate is not None and np.isfinite(bound):
         obj = objective(inst, candidate)
@@ -180,7 +194,7 @@ def cascade(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, thresho
             return Outcome(w=candidate, runtime=time.perf_counter() - t0, status="accepted",
                            info={"path": "accept", "certified_gap": est, "bound": bound})  # fmt: skip
     start = (candidate, (candidate > 1e-7).astype(float)) if candidate is not None else None
-    out = predict_and_search(inst, p, r0, r1, delta, config, start=start)
+    out = predict_and_search(inst, p, r0, r1, delta, config, start=start, solver=solver)
     out.runtime = time.perf_counter() - t0
     out.info |= {"path": "repair", "bound": max(bound, out.info.get("bound", -np.inf)) if np.isfinite(bound) else out.info.get("bound")}
     if out.w is None and candidate is not None:  # trust region infeasible: keep the candidate
@@ -188,7 +202,7 @@ def cascade(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, thresho
     return out
 
 
-def flipped_region_bound(inst: Instance, zeros, ones) -> float:
+def flipped_region_bound(inst: Instance, zeros, ones, solver: str | None = None) -> float:
     """Lower bound on every portfolio that overturns at least one fixing.
 
     Continuous relaxation of the perspective model with the extra row
@@ -196,10 +210,8 @@ def flipped_region_bound(inst: Instance, zeros, ones) -> float:
     Returns +inf when that region is empty and -inf when the solve fails
     (so a failure can never certify anything).
     """
-    model = PortfolioModel(inst, "perspective", relax=True)
-    idx = [model.iz[i] for i in zeros] + [model.iz[i] for i in ones]
-    val = [1.0] * len(zeros) + [-1.0] * len(ones)
-    model.cpx.linear_constraints.add(lin_expr=[[idx, val]], senses="G", rhs=[1.0 - len(ones)])
+    model = PortfolioModel(inst, "perspective", relax=True, solver=solver)
+    model.add_flip_row(zeros, ones)
     res = model.solve(MIPConfig())
     if res.proven_optimal:
         return res.bound
@@ -208,7 +220,7 @@ def flipped_region_bound(inst: Instance, zeros, ones) -> float:
 
 def cascade_fix(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, threshold: float = 0.02,
                 coverage: float = 0.7, config: MIPConfig = SUBMIP, verify: bool = False,
-                certificate: str = "relax", relaxation=None) -> Outcome:  # fmt: skip
+                certificate: str = "relax", relaxation=None, solver: str | None = None) -> Outcome:  # fmt: skip
     """Accept-or-repair pipeline whose repair step is fix-and-solve.
 
     relaxation: a result of `solve_relaxation(inst)` already computed (for
@@ -219,7 +231,7 @@ def cascade_fix(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, thr
        `candidate` (network + QP layer) has (objective - L) / objective <=
        threshold it is returned with that certified gap  ("accept").
     2. Otherwise the `coverage` share of most confident binaries is fixed and
-       CPLEX solves the rest, starting from the candidate when there is one ("fix").
+       the solver finishes the rest, starting from the candidate when there is one ("fix").
     3. If that sub-problem is infeasible or returns nothing, the full problem
        is solved, again starting from the candidate ("fallback"), so a feasible
        portfolio is returned whenever one exists.
@@ -231,7 +243,7 @@ def cascade_fix(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, thr
 
     certificate (used only with verify=True) chooses that bound:
         "relax"    the relaxation bound L of step 1
-        "flipped"  CPLEX has proven the repair optimal (to its gap) inside the
+        "flipped"  the solver has proven the repair optimal (to its gap) inside the
                    region where the fixings hold, with bound L_in. Any better
                    portfolio overturns at least one fixing, and
                    `flipped_region_bound` bounds that region by L_out. So
@@ -241,7 +253,8 @@ def cascade_fix(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, thr
     if certificate not in ("relax", "flipped"):
         raise ValueError("certificate must be 'relax' or 'flipped'.")
     t0 = time.perf_counter()
-    rel = solve_relaxation(inst) if relaxation is None else relaxation
+    solver = _backend(solver, config)
+    rel = solve_relaxation(inst, solver=solver) if relaxation is None else relaxation
     bound = rel.bound if rel.feasible else np.nan
     start = (candidate, (candidate > 1e-7).astype(float)) if candidate is not None else None
     if candidate is not None and np.isfinite(bound):
@@ -250,18 +263,18 @@ def cascade_fix(inst: Instance, p: np.ndarray, candidate: np.ndarray | None, thr
             return Outcome(w=candidate, runtime=time.perf_counter() - t0, status="accepted",
                            info={"path": "accept", "bound": bound, "certified_gap": (obj - bound) / obj})  # fmt: skip
     zeros, ones = confident_fixings(p, inst.K, coverage)
-    res = solve_mip(inst, config, fix_zero=zeros, fix_one=ones, start=start)
+    res = solve_mip(inst, config, fix_zero=zeros, fix_one=ones, start=start, solver=solver)
     path, cert = "fix", bound
     if not res.feasible:
-        res = solve_mip(inst, config, start=start)
+        res = solve_mip(inst, config, start=start, solver=solver)
         path = "fallback"
     elif verify:
         cert = bound if np.isfinite(bound) else -np.inf
         if certificate == "flipped" and (res.objective - cert) / res.objective > threshold:
             l_in = res.bound if np.isfinite(res.bound) else -np.inf
-            cert = max(cert, min(l_in, flipped_region_bound(inst, zeros, ones)))
+            cert = max(cert, min(l_in, flipped_region_bound(inst, zeros, ones, solver=solver)))
         if (res.objective - cert) / res.objective > threshold:
-            full = solve_mip(inst, config, start=(res.w, res.z))
+            full = solve_mip(inst, config, start=(res.w, res.z), solver=solver)
             if full.feasible:
                 res, path = full, "verified fallback"
     out = _from_mip(res, t0, path=path, bound=bound, certificate_bound=cert)

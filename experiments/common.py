@@ -1,4 +1,20 @@
-"""Paths, dataset definitions and the reference labeller shared by the experiments."""
+"""Paths, dataset definitions and the reference labeller shared by the experiments.
+
+MIP solver. Every experiment takes `--solver {cplex,scip}` and `--relax-solver
+{clarabel,none}` (`add_solver_arg`); the defaults are $MIP_SOLVER (else "cplex") and
+$RELAX_SOLVER (else the MIP solver solves relaxations too). The choice is passed to
+worker processes through those variables. Outputs of any other choice than CPLEX alone
+go to their own folders (suffix `results_suffix()`: `_scip`, `_clarabel`,
+`_scip_clarabel`), so CPLEX results are never overwritten:
+
+    results/raw            results/raw_scip            experiment CSVs (`raw_dir`)
+    results/models         results/models_scip         trained networks (`models_dir`)
+    data/cache/instances   data/cache/instances_scip   labelled datasets (`dataset_path`)
+
+Reading falls back to the CPLEX folders: a SCIP run uses the CPLEX-labelled
+datasets and the networks trained on them unless SCIP versions were made
+(`make_datasets --solver scip`, `train_models --solver scip`).
+"""
 
 from __future__ import annotations
 
@@ -13,17 +29,74 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mip.cplex_solver import REFERENCE, solve_mip, solve_relaxation, solve_support_qp  # noqa: E402
+from mip.solver import (  # noqa: E402
+    DEFAULT_SOLVER, REFERENCE, RELAX_SOLVERS, SOLVERS, get_relax_solver, get_solver, set_relax_solver, set_solver,
+    solve_mip, solve_relaxation, solve_support_qp,
+)  # fmt: skip
 from mip.formulation import Instance, Label, load_dataset, pool_marginals, save_dataset  # noqa: E402
 
 RESULTS = ROOT / "results"
-RAW = RESULTS / "raw"  # one CSV per experiment, one row per (instance, method)
+RAW = RESULTS / "raw"  # one CSV per experiment, one row per (instance, method); CPLEX runs, see raw_dir()
 TABLES = RESULTS / "tables"
 FIGURES = RESULTS / "figures"
-MODELS = RESULTS / "models"
+MODELS = RESULTS / "models"  # networks trained on CPLEX labels; see models_dir() / model_path()
 INSTANCES = ROOT / "data" / "cache" / "instances"
 for _d in (RAW, TABLES, FIGURES, MODELS, INSTANCES):
     _d.mkdir(parents=True, exist_ok=True)
+
+
+# ---- solver choice and per-solver folders ----------------------------------- #
+def add_solver_arg(ap) -> None:
+    """Add `--solver {cplex,scip}` and `--relax-solver {clarabel,none}` to an argparse parser.
+    Call `use_solver(args)` after parsing."""
+    ap.add_argument("--solver", choices=SOLVERS, default=None,
+                    help=f"MIP solver (default: $MIP_SOLVER, else {DEFAULT_SOLVER})")  # fmt: skip
+    ap.add_argument("--relax-solver", choices=(*RELAX_SOLVERS, "none"), default=None,
+                    help="solver of continuous relaxations (default: $RELAX_SOLVER, else the MIP solver)")  # fmt: skip
+
+
+def use_solver(args) -> str:
+    """Make the parsed `--solver` (and `--relax-solver`) the choice of this process and its
+    workers; returns the MIP solver."""
+    name = set_solver(getattr(args, "solver", None))
+    relax = getattr(args, "relax_solver", None)
+    relax = set_relax_solver(relax) if relax is not None else get_relax_solver()
+    print(f"MIP solver: {name}" + (f", relaxations: {relax}" if relax else ""), flush=True)
+    return name
+
+
+def results_suffix(solver: str | None = None, relax_solver: str | None = None) -> str:
+    """"" for CPLEX with its own relaxations; otherwise "_<solver>" for a non-CPLEX MIP solver
+    and "_<relax solver>" for a separate relaxation solver, e.g. "_scip_clarabel"."""
+    parts = [] if get_solver(solver) == DEFAULT_SOLVER else [get_solver(solver)]
+    relax = get_relax_solver(relax_solver)
+    return "".join(f"_{p}" for p in parts + ([relax] if relax else []))
+
+
+def _solver_dir(base: Path, solver: str | None = None) -> Path:
+    """`base` for CPLEX, `base` + `results_suffix()` for any other choice of solvers."""
+    return base.with_name(base.name + results_suffix(solver))
+
+
+def raw_dir(solver: str | None = None) -> Path:
+    """Folder of the experiment CSVs of this solver (created if missing)."""
+    d = _solver_dir(RAW, solver)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def models_dir(solver: str | None = None) -> Path:
+    """Folder that trained networks are written to (created if missing)."""
+    d = _solver_dir(MODELS, solver)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def model_path(name: str, solver: str | None = None) -> Path:
+    """A trained network: this solver's own if it exists, else the CPLEX-label one."""
+    own = _solver_dir(MODELS, solver) / f"{name}.pt"
+    return own if own.exists() else MODELS / f"{name}.pt"
+
 
 MIXED = {"basic": 0.2, "factor": 0.6, "full": 0.2}
 TRAIN_END = "2025-06-30"  # real data: instances up to here train, later ones test
@@ -68,7 +141,7 @@ def label_instance(inst: Instance) -> Label | None:
 
 
 def _label_safe(inst: Instance):
-    """label_instance for worker processes: CPLEX exceptions hold C pointers
+    """label_instance for worker processes: solver exceptions hold C pointers
     and cannot be pickled, so errors travel back as text."""
     try:
         return label_instance(inst), None
@@ -79,7 +152,7 @@ def _label_safe(inst: Instance):
 def label_many(instances: list, workers: int | None = None, desc: str = "") -> tuple[list, list, dict]:
     """Label instances in parallel. Infeasible instances are dropped.
 
-    Labelling time is not a benchmark (several CPLEX processes share the
+    Labelling time is not a benchmark (several solver processes share the
     machine); the run-time experiments re-solve sequentially.
     """
     workers = workers or max(1, min(8, (os.cpu_count() or 2) - 2))
@@ -115,9 +188,9 @@ def _relax_one(inst: Instance):
 
 def add_relaxations(name: str, workers: int | None = None) -> int:
     """Fill in the relaxation solution of labels that lack it (datasets labelled
-    before the relaxation was stored). Returns how many were added."""
-    path = dataset_path(name)
-    ds = load_dataset(path)
+    before the relaxation was stored). Returns how many were added. The dataset
+    is saved to this solver's folder (see `dataset_path`)."""
+    ds = load_dataset(dataset_path(name))
     todo = [k for k, lab in enumerate(ds["labels"]) if getattr(lab, "relax_z", None) is None]
     if not todo:
         return 0
@@ -127,12 +200,19 @@ def add_relaxations(name: str, workers: int | None = None) -> int:
     for k, r in zip(todo, out):
         if r is not None:
             ds["labels"][k].relax_z, ds["labels"][k].relax_w, ds["labels"][k].relax_bound = r
-    save_dataset(path, ds["instances"], ds["labels"], ds["info"])
+    save_dataset(dataset_path(name, write=True), ds["instances"], ds["labels"], ds["info"])
     return len(todo)
 
 
-def dataset_path(name: str) -> Path:
-    return INSTANCES / f"{name}.pkl"
+def dataset_path(name: str, solver: str | None = None, write: bool = False) -> Path:
+    """A labelled dataset. For writing, this solver's folder; for reading, this
+    solver's file if it exists, else the CPLEX-labelled one."""
+    d = _solver_dir(INSTANCES, solver)
+    own = d / f"{name}.pkl"
+    if write:
+        d.mkdir(parents=True, exist_ok=True)
+        return own
+    return own if own.exists() else INSTANCES / f"{name}.pkl"
 
 
 def load(name: str) -> tuple[list, list]:
@@ -142,10 +222,13 @@ def load(name: str) -> tuple[list, list]:
 
 
 def write_rows(rows: list, name: str) -> Path:
-    """Save experiment rows (list of dicts) to results/raw/<name>.csv."""
+    """Save experiment rows (list of dicts) to <raw_dir()>/<name>.csv, with a
+    `solver` column naming the MIP solver of the run."""
     import pandas as pd
 
-    path = RAW / f"{name}.csv"
+    path = raw_dir() / f"{name}.csv"
+    rows = [{**r, "solver": get_solver()} if "solver" not in r else r for r in rows]
+    rows = [{**r, "relax_solver": get_relax_solver() or r["solver"]} if "relax_solver" not in r else r for r in rows]
     pd.DataFrame(rows).to_csv(path, index=False)
     print(f"wrote {path.relative_to(ROOT)} ({len(rows)} rows)", flush=True)
     return path
@@ -159,14 +242,16 @@ class Predictor:
     enough: in the backtest, instances of one date share a name but can differ in `w_prev`.
     """
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, solver: str | None = None, relax_solver: str | None = None):
+        """`solver` / `relax_solver`: who solves the relaxation that relax-feature networks
+        read (defaults: $MIP_SOLVER / $RELAX_SOLVER, as in `mip.solver.solve_relaxation`)."""
         import torch
 
         from neural_network.train import load_model
 
         torch.set_num_threads(1)
-        self.name = name
-        self.model, self.cfg, self.history = load_model(MODELS / f"{name}.pt")
+        self.name, self.solver, self.relax_solver = name, solver, relax_solver
+        self.model, self.cfg, self.history = load_model(model_path(name))
         self._cache: dict = {}
         self.relaxations: dict = {}  # instance name -> relaxation result, for networks that read it
 
@@ -183,7 +268,7 @@ class Predictor:
             t0 = time.perf_counter()
             rel = None
             if self.cfg.relax_features:  # one convex solve, counted in the inference time
-                r = solve_relaxation(inst)
+                r = solve_relaxation(inst, solver=self.solver, relax_solver=self.relax_solver)
                 self.relaxations[inst.name] = r
                 rel = (r.z, r.w) if r.feasible else None
             p, w = predict(self.model, inst, encode(inst, rel))

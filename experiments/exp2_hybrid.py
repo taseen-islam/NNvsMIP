@@ -25,7 +25,7 @@ from dataclasses import replace
 import numpy as np
 import torch
 
-from experiments.common import Predictor, base_row, load, write_rows
+from experiments.common import Predictor, add_solver_arg, base_row, load, use_solver, write_rows
 from hybrid.methods import (
     SUBMIP,
     cascade,
@@ -35,7 +35,7 @@ from hybrid.methods import (
     predict_qp,
     warm_start,
 )
-from mip.cplex_solver import solve_mip
+from mip.solver import solve_mip
 from neural_network.decode import decode_qp
 from stats.metrics import Outcome, evaluate
 
@@ -105,8 +105,10 @@ def run_set(dataset: str, instances: list, labels: list, model: Predictor) -> tu
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--per-set", type=int, default=60)
     a = ap.parse_args()
+    use_solver(a)
     torch.set_num_threads(1)
     rows, flips = [], []
     inst, lab = load("test")

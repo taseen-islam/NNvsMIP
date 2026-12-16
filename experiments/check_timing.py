@@ -1,6 +1,6 @@
 """Re-time a sample of instances and compare with the recorded run times.
 
-    caffeinate -i python -m experiments.check_timing
+    caffeinate -i python -m experiments.check_timing [--solver scip]
 
 The long timed experiments ran unattended. This script re-runs CPLEX, the GNN
 with the QP layer, and fix-and-solve on a sample of instances from
@@ -11,21 +11,25 @@ representative. Output: results/raw/timing_check.csv
 
 from __future__ import annotations
 
+import argparse
 import time
 
 import numpy as np
 import pandas as pd
 import torch
 
-from experiments.common import RAW, Predictor, load
+from experiments.common import Predictor, add_solver_arg, load, raw_dir, use_solver
 from hybrid.methods import SUBMIP, fix_and_solve
-from mip.cplex_solver import solve_mip
+from mip.solver import solve_mip
 from neural_network.decode import decode_qp
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
+    use_solver(ap.parse_args())
     torch.set_num_threads(1)
-    rec = pd.read_csv(RAW / "runtime.csv")
+    rec = pd.read_csv(raw_dir() / "runtime.csv")
     rows = []
     for dataset, model, tag in (("test", "gnn", "gnn"), ("test_n300", "gnn", "gnn"), ("real_test", "gnn_real", "gnn (real)")):
         instances, _ = load(dataset)
@@ -47,7 +51,7 @@ def main() -> None:
                 rows.append({"dataset": dataset, "instance": name, "method": method.replace(" (real)", ""),
                              "recorded": r[method], "fresh": fresh, "ratio": r[method] / fresh})  # fmt: skip
     df = pd.DataFrame(rows)
-    df.to_csv(RAW / "timing_check.csv", index=False)
+    df.to_csv(raw_dir() / "timing_check.csv", index=False)
     print(df.groupby(["dataset", "method"])["ratio"].describe()[["count", "min", "25%", "50%", "75%", "max"]].round(2))
     print("overall median ratio by method:", df.groupby("method")["ratio"].median().round(2).to_dict())
 

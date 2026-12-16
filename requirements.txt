@@ -8,3 +8,5 @@ matplotlib
 polars
 itables
 cplex
+pyscipopt  # optional: the SCIP backend (--solver scip)
+clarabel  # optional: Clarabel for continuous relaxations (--relax-solver clarabel)

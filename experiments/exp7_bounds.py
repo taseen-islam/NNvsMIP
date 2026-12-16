@@ -35,21 +35,19 @@ import time
 import numpy as np
 import pandas as pd
 
-from experiments.common import RAW, load, write_rows
+from experiments.common import add_solver_arg, load, raw_dir, use_solver, write_rows
 from experiments.exp6_pipeline import pick
 from hybrid.methods import SUBMIP, confident_fixings, flipped_region_bound
-from mip.cplex_solver import MIPConfig, PortfolioModel, solve_mip  # noqa: F401
+from mip.solver import MIPConfig, PortfolioModel, solve_mip, solve_relaxation
 
 DATASETS = ("test", "test_n200", "test_n300", "real_test")
 
 
-def cplex_bound(inst, time_limit: float, node_limit: int | None) -> tuple:
+def mip_bound(inst, time_limit: float, node_limit: int | None) -> tuple:
     """(best bound, seconds) of a branch-and-cut run stopped by a node or time limit."""
     t0 = time.perf_counter()
     model = PortfolioModel(inst, "perspective")
-    if node_limit is not None:
-        model.cpx.parameters.mip.limits.nodes.set(node_limit)
-    res = model.solve(MIPConfig(time_limit=time_limit))
+    res = model.solve(MIPConfig(time_limit=time_limit, node_limit=node_limit))
     return res.bound, time.perf_counter() - t0
 
 
@@ -71,14 +69,13 @@ def measure(dataset: str) -> None:
     for k in pick(dataset, instances):
         inst, lab = instances[k], labels[k]
         t0 = time.perf_counter()
-        from mip.cplex_solver import solve_relaxation
 
         rel = solve_relaxation(inst)
         row = {"dataset": dataset, "instance": inst.name, "n": inst.n, "level": inst.level, "optimum": lab.objective,
                "relax": rel.bound, "t_relax": time.perf_counter() - t0}  # fmt: skip
-        row["root"], row["t_root"] = cplex_bound(inst, 60.0, 0)
+        row["root"], row["t_root"] = mip_bound(inst, 60.0, 0)
         for tl in (0.1, 0.3):
-            row[f"bb_{tl}s"], row[f"t_bb_{tl}s"] = cplex_bound(inst, tl, None)
+            row[f"bb_{tl}s"], row[f"t_bb_{tl}s"] = mip_bound(inst, tl, None)
         p, _, _ = pred(inst)
         zeros, ones = confident_fixings(p, inst.K, 0.7)
         t1 = time.perf_counter()
@@ -94,9 +91,9 @@ def measure(dataset: str) -> None:
 
 def replay() -> None:
     """Re-run the verified decision with each bound, using recorded portfolios and times."""
-    b = pd.concat([pd.read_csv(RAW / f"bounds_{d}.csv") for d in DATASETS], ignore_index=True)
-    s = pd.concat([pd.read_csv(RAW / f"pipeline_sampled_{d}.csv") for d in DATASETS], ignore_index=True)
-    c = pd.concat([pd.read_csv(RAW / f"pipeline_{d}.csv") for d in DATASETS], ignore_index=True)
+    b = pd.concat([pd.read_csv(raw_dir() / f"bounds_{d}.csv") for d in DATASETS], ignore_index=True)
+    s = pd.concat([pd.read_csv(raw_dir() / f"pipeline_sampled_{d}.csv") for d in DATASETS], ignore_index=True)
+    c = pd.concat([pd.read_csv(raw_dir() / f"pipeline_{d}.csv") for d in DATASETS], ignore_index=True)
     cplex = c[c.method == "cplex (0.01% gap)"].set_index(["dataset", "instance"])["seconds"]
     rows = []
     for th in (0.01, 0.02, 0.05):
@@ -133,9 +130,11 @@ def replay() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--only", default=",".join(DATASETS))
     ap.add_argument("--replay", action="store_true", help="only replay the pipeline with the measured bounds")
     a = ap.parse_args()
+    use_solver(a)
     if a.replay:
         replay()
         return

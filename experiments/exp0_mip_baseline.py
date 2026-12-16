@@ -31,8 +31,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from experiments.common import RAW, load, write_rows
-from mip.cplex_solver import MIPConfig, solve_mip, solve_relaxation
+from experiments.common import add_solver_arg, load, raw_dir, use_solver, write_rows
+from mip.solver import MIPConfig, get_solver, solve_mip, solve_relaxation
 from mip.formulation import check
 from stats.metrics import FEAS_TOL, primal_integral
 
@@ -58,7 +58,7 @@ def run_one(args) -> tuple:
     cell, inst, label, tag, cfg = args
     try:
         res = solve_mip(inst, cfg)
-    except Exception as err:  # noqa: BLE001  (CPLEX errors cannot cross processes)
+    except Exception as err:  # noqa: BLE001  (solver errors cannot cross processes)
         return {"cell": cell, "instance": inst.name, "config": tag, "status": f"error: {str(err)[:80]}"}, []
     ref = label.objective
     row = {
@@ -98,11 +98,13 @@ def root_gaps(cells: list) -> list:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--per-cell", type=int, default=10)
     ap.add_argument("--weak-limit", type=float, default=10.0)
     ap.add_argument("--strong-limit", type=float, default=60.0)
     ap.add_argument("--part", default="all", choices=("all", "weak", "strong"))
     a = ap.parse_args()
+    use_solver(a)
     cells = pick_instances(a.per_cell)
     print(f"{len(cells)} instances in {len({c for c, *_ in cells})} cells", flush=True)
 
@@ -118,6 +120,10 @@ def main() -> None:
         "perspective-bc-cplexdefault": replace(base, miqcp_strategy=0, qcp_tol=1e-7),
         "perspective-bc-oa": replace(base, miqcp_strategy=2),
     }
+    if get_solver() != "cplex":  # these two only change CPLEX-specific settings
+        for tag in ("perspective-bc-cplexdefault", "perspective-bc-oa"):
+            print(f"{tag}: skipped (CPLEX-only settings)", flush=True)
+            del strong[tag]
 
     if a.part in ("weak", "all"):
         rows, trajectories = [], {}
@@ -128,7 +134,7 @@ def main() -> None:
                 rows.append(row)
                 trajectories[f"{row['config']}|{row['instance']}"] = traj
         write_rows(rows, "mip_baseline_weak")
-        (RAW / "mip_trajectories_weak.json").write_text(json.dumps(trajectories))
+        (raw_dir() / "mip_trajectories_weak.json").write_text(json.dumps(trajectories))
     if a.part in ("strong", "all"):
         rows, trajectories = [], {}
         for tag, cfg in strong.items():
@@ -138,7 +144,7 @@ def main() -> None:
                 rows.append(row)
                 trajectories[f"{tag}|{inst.name}"] = traj
         write_rows(rows, "mip_baseline_strong")
-        (RAW / "mip_trajectories_strong.json").write_text(json.dumps(trajectories))
+        (raw_dir() / "mip_trajectories_strong.json").write_text(json.dumps(trajectories))
         write_rows(root_gaps(cells), "mip_root_gaps")
 
         # MIP emphasis: choose on validation instances, as Nair et al. tune their baseline.

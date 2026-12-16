@@ -17,7 +17,7 @@ import argparse
 
 import torch
 
-from experiments.common import Predictor, base_row, load, write_rows
+from experiments.common import Predictor, add_solver_arg, base_row, load, use_solver, write_rows
 from hybrid.methods import bench_topk, relax_round
 from neural_network.decode import decode_project, decode_qp, decode_raw, decode_sample
 from stats.metrics import evaluate
@@ -28,8 +28,10 @@ DECODED_MODELS = ("mlp", "gnn", "gnn_lagrangian", "gnn_optlabel", "gnn_relax")
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    add_solver_arg(ap)
     ap.add_argument("--limit", type=int, default=0)
     a = ap.parse_args()
+    use_solver(a)
     torch.set_num_threads(1)
     instances, labels = load("test")
     if a.limit:

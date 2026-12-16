@@ -5,6 +5,15 @@ The human-facing explanation is [`INTEGRATION_GUIDE.md`](INTEGRATION_GUIDE.md). 
 before starting; this file tells you exactly what to build, in what order, how to test it, and
 what you must never change.
 
+**Solver layer.** Import solver functions from `mip.solver`, not from a backend module. It runs
+CPLEX (`mip/cplex_solver.py`, the default) or SCIP (`mip/scip_solver.py`), chosen in this order:
+a `solver=` argument, then `MIPConfig.solver`, then `$MIP_SOLVER`, then `"cplex"`. Both build the
+same model from `mip/base.py` (`build_spec`), and `from mip.cplex_solver import ...` still works.
+This guide is about the user's CPLEX, so keep the default: never pass `solver="scip"`, and make
+sure `MIP_SOLVER` is unset or `cplex` in every environment that runs the integration (invariant 11).
+The SCIP backend is an optional free alternative, described in the README and in Section 3.4 of
+`INTEGRATION_GUIDE.md`.
+
 ---
 
 ## 0. Goal and definition of done
@@ -22,8 +31,9 @@ CPLEX model.
 
 **Done means all of the following hold** (details in Phase 8):
 
-1. `python -m tests.test_core` passes with the user's licensed CPLEX, and a model above 1000
-   variables solves.
+1. `python -m tests.test_core cplex` passes with the user's licensed CPLEX, and a model above
+   1000 variables solves. (If `pyscipopt` is installed, `python -m tests.test_core` also checks
+   SCIP and SCIP vs CPLEX; report its result, but it is not part of done.)
 2. The default encoder is bit-identical to the original; `results/models/gnn_relax.pt`
    produces identical predictions before and after your changes.
 3. With the repository's solver as backend, the new pipeline reproduces
@@ -74,8 +84,8 @@ them is in this file and in `INTEGRATION_GUIDE.md`. Specifically:
    `results/raw/` aside: they overwrite tracked result files.
 4. **CPLEX correctness settings stay:** for the perspective (or any conic) model,
    `mip.strategy.miqcpstrat = 1` and `barrier.qcpconvergetol = 1e-9`; `mip.tolerances.absmipgap
-   = 1e-9`; the `RETRY_LADDER` on error 3019 (`mip/cplex_solver.py:57-61`, `:483-491`,
-   `:512-518`).
+   = 1e-9`; the `RETRY_LADDER` on error 3019 (`mip/cplex_solver.py:72-76`, `:287-294`,
+   `:316-322`).
 5. **Score with the problem's own functions**, never with a solver's reported number:
    `mip.formulation.objective` / `check` in Mode A; the backend's `objective` / `is_feasible`
    in Mode B.
@@ -91,6 +101,10 @@ them is in this file and in `INTEGRATION_GUIDE.md`. Specifically:
    with the output.
 10. **Ask, don't guess,** on anything in Phase 0 that the user has not answered. Record every
     answer in `integration/INTEGRATION_SPEC.md`.
+11. **The solver is CPLEX.** Import solver functions from `mip.solver`. Check
+    `mip.solver.get_solver() == "cplex"` at the start of every entry point you write (labelling,
+    training, pipeline, evaluation) and record it in the spec. `MIP_SOLVER` is inherited by
+    worker processes, so a stray `MIP_SOLVER=scip` would switch every solve silently.
 
 ---
 
@@ -101,16 +115,17 @@ them is in this file and in `INTEGRATION_GUIDE.md`. Specifically:
 | `Instance` | `mip/formulation.py:39-146` | Problem data. `R` (`:116-126`) eigen-rotates `Sigma_f` and **clips negative eigenvalues**. |
 | `objective`, `check` | `mip/formulation.py:149-215` | Objective (×`OBJ_SCALE = 1e4`) and constraint residuals |
 | `Label`, `pool_marginals`, `save_dataset`, `load_dataset` | `mip/formulation.py:225-274` | Reference solution; inclusion targets (temperature 0.01) |
-| `MIPConfig`, `REFERENCE` | `mip/cplex_solver.py:64-101` | Solve settings; labelling config (perspective, bc, 120 s, gap 1e-6, pool) |
-| `PortfolioModel` | `mip/cplex_solver.py:157-422` | CPLEX model (`bigm`/`split`/`perspective`), `fix`, `add_start`, `add_trust_region`, `_pool`, `solve` |
-| `solve_mip`, `solve_relaxation`, `solve_support_qp` | `mip/cplex_solver.py:456-596` | CPLEX calls C1–C4, C6 |
+| `get_solver`, `set_solver`, `backend`, `solver_errors` | `mip/solver.py` | Solver choice: `solver=` argument > `MIPConfig.solver` > `$MIP_SOLVER` > `"cplex"`; the interface to import |
+| `MIPConfig`, `REFERENCE` | `mip/base.py:41-83` | Solve settings; labelling config (perspective, bc, 120 s, gap 1e-6, pool) |
+| `PortfolioModel` | `mip/cplex_solver.py:106-226` (model data: `build_spec`, `mip/base.py:172-262`; hooks: `ModelBase`, `mip/base.py:330-432`) | CPLEX model (`bigm`/`split`/`perspective`), `fix`, `add_start`, `add_trust_region`, `add_flip_row`, `_pool`, `solve` |
+| `solve_mip`, `solve_relaxation`, `solve_support_qp` | `mip/cplex_solver.py:260-358` (import them from `mip/solver.py`) | CPLEX calls C1–C4, C6 |
 | `encode`, `collate` | `neural_network/features.py:54-165` | Bipartite encoding; slot layout `:30-47` |
 | `BipartiteGNN` | `neural_network/models.py:62-81` | The architecture (218,050 parameters) |
 | `TrainConfig`, `train`, `EncodedSet`, `save_model`, `load_model`, `predict` | `neural_network/train.py` | Training/inference |
 | `solve_supports` | `neural_network/qp_layer.py:222-264` | Stage 4, batched ADMM + polish (no CPLEX) |
 | `sample_supports`, `decode_sample` | `neural_network/decode.py:70-106` | Stages 3–4 |
-| `confident_fixings`, `flipped_region_bound`, `cascade_fix`, `SUBMIP` | `hybrid/methods.py:44, 84-92, 191-270` | Stages 5–7 + verification (CPLEX calls C3–C5) |
-| `label_instance`, `label_many`, `Predictor` | `experiments/common.py:48-191` | Labelling (C1), timed inference |
+| `confident_fixings`, `flipped_region_bound`, `cascade_fix`, `SUBMIP` | `hybrid/methods.py:48, 93-101, 205-283` | Stages 5–7 + verification (CPLEX calls C3–C5) |
+| `label_instance`, `label_many`, `Predictor` | `experiments/common.py:105-257` | Labelling (C1), timed inference |
 | `RUNS["gnn_relax"]` | `experiments/train_models.py:37` | Training recipe of the paper's model |
 | `SynthSpec`, `generate`, `generate_many`, `portfolio_targets` | `data/synthetic.py` | Synthetic instances for pre-training |
 | `evaluate`, `Outcome` | `stats/metrics.py` | Metrics against a reference label |
@@ -155,7 +170,7 @@ Presets:
 threads 1. For universes of 1,000+ names, expose `coverage` (recommend ≥ 0.8) and
 `time_limit` as configuration; do not change the defaults in `hybrid/methods.py`.
 
-Logic of `cascade_fix` (`hybrid/methods.py:209-270`), step by step, which your backend-based
+Logic of `cascade_fix` (`hybrid/methods.py:221-283`), step by step, which your backend-based
 version must mirror exactly:
 
 1. `bound = rel.bound if rel.feasible else nan`; `start = (cand, cand > 1e-7)` if `cand` else `None`.
@@ -240,13 +255,14 @@ Spec template:
    ```python
    import cplex; print(cplex.__file__, cplex.Cplex().get_version())
    from data.synthetic import SynthSpec, generate
-   from mip.cplex_solver import MIPConfig, model_size, solve_mip
+   from mip.solver import MIPConfig, get_solver, model_size, solve_mip
+   assert get_solver() == "cplex", "unset MIP_SOLVER"
    inst = generate(SynthSpec(n_assets=600, level="factor"), seed=0)
    assert max(model_size(inst)) > 1000                  # (1806, 1815)
    r = solve_mip(inst, MIPConfig(time_limit=120)); assert r.feasible, r.status
    ```
    `cplex.__file__` must point into the user's Studio, not `site-packages/cplex` from the wheel.
-4. `python -m tests.test_core` must print `ok` for every test. (On macOS, numpy may print
+4. `python -m tests.test_core cplex` must print `ok` for every test. (On macOS, numpy may print
    spurious `divide by zero encountered in matmul` warnings from Accelerate; ignore them.)
 5. Do not use `run_new_dataset.ipynb` or `experiments/run_all.py` as checks: they depend on
    `stats/style.py` / `stats/report.py`, which are not in the public repository (Section 0).
@@ -375,7 +391,7 @@ unchanged (callers encode with the right spec). Add a helper
 
 ### 8.1 Contract
 
-Create `integration/backend.py`. All methods return `mip.cplex_solver.SolveResult` so the
+Create `integration/backend.py`. All methods return `mip.solver.SolveResult` so the
 existing result handling applies.
 
 ```python
@@ -405,7 +421,7 @@ comparisons are honest. Respect `config.threads`, `time_limit`, `mip_gap`, and s
 
 - `relax`: `flip is None` → `solve_relaxation(inst, "perspective", fix_zero, fix_one)`. With
   `flip`: build `PortfolioModel(inst, "perspective", relax=True)`, add the row exactly as
-  `flipped_region_bound` does (`hybrid/methods.py:199-203`), solve with `MIPConfig()`, return
+  `flipped_region_bound` does (`model.add_flip_row(zeros, ones)`, `hybrid/methods.py:213-215`), solve with `MIPConfig()`, return
   the `SolveResult`.
 - `solve`: `solve_mip(inst, config, fix_zero=..., fix_one=..., start=start)`.
 - `solve_support`: `solve_support_qp(inst, support)`.
@@ -672,6 +688,8 @@ results (with numbers), the evaluation table, open issues, and decisions the use
 | Pitfall | Where | What to do |
 |---|---|---|
 | Community Edition wheel shadows the licensed CPLEX | `pip install cplex` / `requirements.txt` | Uninstall; check `cplex.__file__` |
+| `MIP_SOLVER=scip` in the environment switches every solve, also in workers, to SCIP | `mip/solver.py` | Unset it; assert `get_solver() == "cplex"` (invariant 11) |
+| SCIP results look worse or slower than the paper's | `mip/scip_solver.py` | Expected: SCIP is slower, its relaxation bound stops at a 1e-4 gap and its MIP gap at 1e-5; compare like with like (`experiments/compare_solvers.py`) |
 | `encode` raises for `k ≠ 6`; 7th factor band overwrites alpha slot; >12 sectors dropped; inf sector limits → inf features; `b/upper` divide-by-zero | `neural_network/features.py:64,84,124,126-127` | Phase 3 |
 | Negative eigenvalues of `Sigma_f` silently clipped | `mip/formulation.py:125` | Validate and repair before building |
 | Missing constant `bᵀΣb` in the user's objective | User model | Offset; contract test |
@@ -679,12 +697,12 @@ results (with numbers), the evaluation table, open issues, and decisions the use
 | Relaxation used in training ≠ inference | Labels vs stage 1 | One source, recorded in spec |
 | `label_instance` uses module-level `REFERENCE`; monkeypatching doesn't reach spawn workers | `experiments/common.py` | `integration/labeling.py` with explicit config |
 | CPLEX objects are not picklable | multiprocessing | Build backends inside workers from a factory path |
-| `Predictor` caches by name + object; `torch.set_num_threads(1)` is global | `experiments/common.py:155-191` | Unique names; set threads deliberately |
+| `Predictor` caches by name + object; `torch.set_num_threads(1)` is global | `experiments/common.py:221-257` | Unique names; set threads deliberately |
 | `decode_sample` may return `w=None`; `sample_supports` may return < 16 sets | `neural_network/decode.py` | Handle `None` (pipeline goes to repair) |
 | Candidates hold exactly `K` names | `top_k` / QP layer | The repair handles optima with fewer names |
 | QP layer ignores Mode B extra constraints | `neural_network/qp_layer.py` | `is_feasible` + `solve_support` polish |
-| Relaxation re-solved inside `cascade_fix` | `hybrid/methods.py:244` | Pass `relaxation=rel` |
-| Experiments overwrite tracked CSVs | `experiments/exp*.py` → `results/raw/` | Back up or write to `results/custom/` |
+| Relaxation re-solved inside `cascade_fix` | `hybrid/methods.py:257` | Pass `relaxation=rel` |
+| Experiments overwrite tracked CSVs | `experiments/exp*.py` → `results/raw/` (`results/raw_scip/` with `--solver scip`) | Back up or write to `results/custom/` |
 | Changing `Instance`/`Label` breaks pickles | `mip/formulation.py` | Don't |
 | Message-passing memory `B×R×N×64` | `neural_network/models.py:55` | Smaller batches, sub-universes, GPU |
 | Speed-ups with different thread counts | timing | Same threads for pipeline and baselines |

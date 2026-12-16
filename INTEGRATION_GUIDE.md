@@ -15,6 +15,11 @@ The **method stays fixed**: the seven-stage pipeline, the bipartite GNN (18 asse
 16-sample QP layer, the 1% cascade and the fix-70% repair. **What you supply** is the data,
 the CPLEX installation, the training labels and, if you want, the CPLEX model itself.
 
+**CPLEX or SCIP.** The repository runs CPLEX by default and can also run the free SCIP solver
+(`--solver scip`, `MIP_SOLVER=scip` or `MIPConfig(solver="scip")`; see the README). This guide
+is about connecting *your* CPLEX, so keep the default. Solver functions are imported from
+`mip.solver`, which picks the backend; `mip.cplex_solver` still offers the same names.
+
 If you work with a coding agent (for example Claude Code), give it
 [`AGENT_INTEGRATION_GUIDE.md`](AGENT_INTEGRATION_GUIDE.md) as well. It covers the same work as
 step-by-step engineering instructions with acceptance tests. Read this guide first so you can
@@ -106,7 +111,7 @@ stopped the research at 300 assets, which is where a full license becomes useful
 | Path | What it is | Do you need it? |
 |---|---|---|
 | `mip/formulation.py` | `Instance` (the problem data), `objective()`, `check()` (constraint checker), `Label` (a reference solution), `pool_marginals()`, `save_dataset()` / `load_dataset()` | **Yes.** Every part of the pipeline reads an `Instance`. |
-| `mip/cplex_solver.py` | The CPLEX models: `PortfolioModel` (big-M / split / **perspective**), `solve_mip`, `solve_relaxation`, `solve_support_qp`, `MIPConfig`, `REFERENCE` | **Yes**, either used directly on your license (Mode A) or as the reference your own model is checked against (Mode B). |
+| `mip/solver.py`, `mip/base.py`, `mip/cplex_solver.py` | The solver interface (`solver.py`: `solve_mip`, `solve_relaxation`, `solve_support_qp`, `PortfolioModel`, `MIPConfig`, `REFERENCE`), the models as solver-neutral data (`base.py`: big-M / split / **perspective**) and the CPLEX backend (`cplex_solver.py`; `scip_solver.py` is the optional SCIP backend) | **Yes**, either used directly on your license (Mode A) or as the reference your own model is checked against (Mode B). |
 | `neural_network/features.py` | `encode()`: turns an `Instance` and its relaxation into the bipartite graph | **Yes** |
 | `neural_network/models.py` | `BipartiteGNN` (the architecture) | **Yes** (do not change it) |
 | `neural_network/train.py` | `TrainConfig`, `train()`, `save_model()`, `load_model()`, `predict()` | **Yes** |
@@ -155,6 +160,7 @@ version that **your** CPLEX release supports (IBM lists the supported versions f
 python -m venv .venv && source .venv/bin/activate
 pip install numpy pandas polars torch matplotlib     # what the pipeline itself needs
 # pip install -r requirements.txt                   # only if you also want the research data tools
+# pip install pyscipopt                             # optional: the free SCIP backend (Section 3.4)
 ```
 
 ### 3.2 Use your licensed CPLEX, not the Community Edition
@@ -179,18 +185,20 @@ print(cplex.__file__)                      # must point into your CPLEX Studio i
 print(cplex.Cplex().get_version())
 
 from data.synthetic import SynthSpec, generate
-from mip.cplex_solver import MIPConfig, model_size, solve_mip
+from mip.solver import MIPConfig, get_solver, model_size, solve_mip
+print(get_solver())                        # must print "cplex": MIP_SOLVER is unset or "cplex"
 inst = generate(SynthSpec(n_assets=600, level="factor"), seed=0)
 print(model_size(inst))                    # (1806, 1815): above the 1000 limit
 res = solve_mip(inst, MIPConfig(time_limit=120))
 print(res.status, res.objective)           # an optimal status, not CommunityEditionLimit
 ```
 
-Then run the numerical self-checks. They compare the three CPLEX formulations with each
-other, the relaxation bounds with the optimum, and the PyTorch QP layer with CPLEX's QP:
+Then run the numerical self-checks. They compare the three formulations with each other,
+the relaxation bounds with the optimum, and the PyTorch QP layer with the solver's QP:
 
 ```bash
-python -m tests.test_core        # about a minute
+python -m tests.test_core cplex  # CPLEX only, about a minute
+python -m tests.test_core        # every installed solver; with pyscipopt also SCIP, and SCIP vs CPLEX
 ```
 
 ### 3.3 CPLEX settings that must stay as they are
@@ -208,6 +216,42 @@ python -m tests.test_core        # about a minute
   network, so that times are comparable. With your license you may use more threads in
   production. When you measure speed-ups, give the pipeline and the CPLEX baseline the **same**
   thread count.
+
+### 3.4 The optional SCIP backend
+
+The repository can also run the free, open-source SCIP solver (through `pip install
+pyscipopt`) in place of CPLEX. With your own CPLEX licence you do not need it, but it can be
+useful for a cross-check, or for colleagues without a licence. Every solver call goes through
+`mip/solver.py`, which uses CPLEX unless one of these says otherwise (first match wins):
+
+1. a `solver="scip"` argument: `solve_mip(...)`, `solve_relaxation(...)`, `solve_support_qp(...)`,
+   `PortfolioModel(...)` and every function in `hybrid/methods.py` accept it;
+2. `MIPConfig(solver="scip")`;
+3. the environment variable `MIP_SOLVER=scip` (the experiment scripts' `--solver scip` sets it).
+
+Both backends build the same models from `mip/base.py`, and `python -m tests.test_core` checks
+that they reach the same optima. What differs:
+
+- SCIP has no counterpart of the CPLEX settings in Section 3.3 (`miqcpstrat`,
+  `qcpconvergetol`, the retry ladder). `mip/scip_solver.py` instead rescales the model so that
+  SCIP's feasibility tolerance cannot turn into a large objective error.
+- SCIP solves continuous problems (the relaxation in stage 1 and the support QPs) with cutting
+  planes, so their solves stop at a 1e-4 relative gap. The reported bound `L` is SCIP's dual
+  bound, a valid lower bound at most 0.01% below the true relaxation value.
+- SCIP solves the stage-1 relaxation about 50× slower than CPLEX's barrier, which removes most of the pipeline's
+  speed-up. With `pip install clarabel` and `--relax-solver clarabel` (or `RELAX_SOLVER=clarabel`, or
+  `solve_relaxation(..., relax_solver="clarabel")`), the free interior-point solver Clarabel solves the relaxation
+  instead: it matches CPLEX's barrier to about 1e-8 in a few milliseconds. In our comparison, SCIP + Clarabel made the
+  pipeline 3.5–5× faster than SCIP alone, at the same accuracy.
+- SCIP proves MIP gaps of 1e-5 at best on these models; smaller requested gaps (the labelling
+  config `REFERENCE` asks for 1e-6) are raised to 1e-5.
+- SCIP is slower than CPLEX on these models, much slower on the continuous solves. Do not mix
+  SCIP and CPLEX run times; `experiments/compare_solvers.py` times the pipeline against each.
+- Experiment results of a SCIP run go to `results/raw_scip/` (and `results/custom/<name>_scip/`
+  from the notebook), never to `results/raw/`.
+
+For this integration, keep CPLEX: make sure `MIP_SOLVER` is not set to `scip` in the shell
+or the notebook that runs your pipeline.
 
 ---
 
@@ -340,16 +384,17 @@ def build_instance(date, account, data) -> Instance:
 
 ### 5.1 Where the pipeline calls CPLEX
 
-These are the only six places where CPLEX is used. Everything else is NumPy/PyTorch.
+These are the only six places where CPLEX is used. Everything else is NumPy/PyTorch. All six
+go through `mip/solver.py` (Section 3.4), so they run on CPLEX unless SCIP is chosen.
 
 | # | Call (today) | Where | When | Input | Output that the pipeline uses |
 |---|---|---|---|---|---|
 | C1 | `solve_mip(inst, REFERENCE)` + `solve_support_qp` + `solve_relaxation` inside `label_instance()` | `experiments/common.py` | **Training-label generation** (offline) | `Instance` | Optimal `w`, `z`, objective, bound, **solution pool** → `Label` |
-| C2 | `solve_relaxation(inst)` | `mip/cplex_solver.py` | **Stage 1** (every inference, and once per training instance) | `Instance` | Fractional `z̄`, `w̄` (GNN input) and lower bound `L` (cascade) |
+| C2 | `solve_relaxation(inst)` | `mip/solver.py` (CPLEX backend: `mip/cplex_solver.py`) | **Stage 1** (every inference, and once per training instance) | `Instance` | Fractional `z̄`, `w̄` (GNN input) and lower bound `L` (cascade) |
 | C3 | `solve_mip(inst, SUBMIP, fix_zero, fix_one, start)` | `hybrid/methods.cascade_fix` | **Stage 6** (when the cascade rejects) | `Instance` + fixings + warm start | Repaired `w`, `z`, its bound inside the fixed region |
 | C4 | `solve_mip(inst, SUBMIP, start)` | `hybrid/methods.cascade_fix` | **Stage 7** (repair infeasible; verified fallback) | `Instance` + warm start | Full-problem `w` |
 | C5 | `flipped_region_bound(inst, zeros, ones)` | `hybrid/methods.py` | **Verification** (optional, Section 9.2) | `Instance` + fixings | Lower bound on every portfolio that overturns a fixing |
-| C6 | `solve_support_qp(inst, support)` | `mip/cplex_solver.py` | Label polishing (C1); optional candidate polish in Mode B | `Instance` + support | Exact weights for a fixed set of names |
+| C6 | `solve_support_qp(inst, support)` | `mip/solver.py` (CPLEX backend: `mip/cplex_solver.py`) | Label polishing (C1); optional candidate polish in Mode B | `Instance` + support | Exact weights for a fixed set of names |
 
 Stage 4 (the QP layer) **does not** use CPLEX. It is the PyTorch solver in
 `neural_network/qp_layer.py`.
@@ -452,7 +497,7 @@ The 1% acceptance test `(f − L)/f ≤ 1%` proves something only when all of th
    If your model is big-M, either:
    - add the perspective reformulation to it. Split `wᵢ = bᵢzᵢ + aᵢ`, replace `dᵢaᵢ²` by
      `dᵢsᵢ` with the rotated cone `aᵢ² ≤ sᵢzᵢ`, and add the fixed charge `dᵢbᵢ²(1 − zᵢ)`. See
-     `PortfolioModel` in `mip/cplex_solver.py` for the exact construction. Or:
+     `build_spec` in `mip/base.py` for the exact construction. Or:
    - keep using the repository's `solve_relaxation(inst)` for stage 1. Its bound is valid for
      your problem **only if** your problem is a restriction of the `Instance` problem: your
      feasible set lies inside the `Instance`'s, and your objective is ≥ the `Instance`
@@ -676,7 +721,7 @@ That is harmless, but training gets a little slower.
 
 ```python
 import torch
-from mip.cplex_solver import solve_relaxation
+from mip.solver import solve_relaxation
 from neural_network.features import encode
 from neural_network.train import load_model, predict
 from neural_network.decode import decode_sample
@@ -734,7 +779,8 @@ back to a full solve. Don't use it.
 
 ## 10. Checking that it works on your problems
 
-1. **Self-tests on your CPLEX:** `python -m tests.test_core`.
+1. **Self-tests on your CPLEX:** `python -m tests.test_core cplex` (without the argument it also
+   tests SCIP when `pyscipopt` is installed).
 2. **Reproduce the research (optional, about an hour).** Regenerate the synthetic test sets and
    run the paper's pipeline with the shipped model. Back up `results/raw/` first, because this
    overwrites the CSV files there.

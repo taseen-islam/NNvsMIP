@@ -6,6 +6,9 @@ Tables are written to papers/paper/tables/*.tex (and .csv), figures to
 papers/paper/figures/*.pdf (and .png), and the headline numbers quoted in the
 text to papers/paper/numbers.json. A step whose input is missing is skipped
 with a message, so the report can be rebuilt while experiments are running.
+
+REPORT_RAW and REPORT_OUT read from and write to other folders, e.g. for a SCIP run:
+    REPORT_RAW=results/raw_scip REPORT_OUT=results/report_scip python -m stats.report
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from stats.style import FAMILY, MUTED, WIDTH, count, num, pct, save, sci, secs, 
 import os  # noqa: E402
 
 RAW = Path(os.environ.get("REPORT_RAW", ROOT / "results" / "raw"))  # REPORT_RAW: build from another results folder
-PAPER = ROOT / "papers" / "paper"
+PAPER = Path(os.environ.get("REPORT_OUT", ROOT / "papers" / "paper"))  # REPORT_OUT: write elsewhere
 TABLES, FIGURES = PAPER / "tables", PAPER / "figures"
 NUMBERS: dict = {}
 TOLS = (1e-5, 1e-3, 1e-2)
@@ -1286,6 +1289,7 @@ def main() -> None:
         except FileNotFoundError as err:
             print(f"skipped  {step.__name__}: missing {Path(str(err.filename)).name}")
     path = PAPER / "numbers.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
     old = json.loads(path.read_text()) if path.exists() else {}
     path.write_text(json.dumps(_clean({**old, **NUMBERS}), indent=1))
 

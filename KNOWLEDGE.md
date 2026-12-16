@@ -2,11 +2,14 @@
 
 A complete reference for the **NNvsMIP** project (MATH 685, Hunter College): what the code does, how the parts fit together,
 where every number comes from, the conventions the code relies on, and the known issues. Written from a full read of
-the code, docs, notebooks, LaTeX sources and result files on **2026-12-15** (branch `scip_solver`).
+the code, docs, notebooks, LaTeX sources and result files on **2026-12-15** (branch `scip_solver`), and updated on
+**2026-12-16** after commit `6873c38` (SCIP backend, Clarabel relaxations, solver comparison).
 
 Companion documents:
 
 - `README.md`: quick start and the proposal-to-script map.
+- Interactive project website (a claude.ai artifact, public link): https://claude.ai/artifact/Q5CKr2RKN4z6tCVJda7KVC.
+  Summary, every experiment as charts and sortable tables, a code explorer and the concise paper.
 - `INTEGRATION_GUIDE.md`: how a quant connects their own data and licensed CPLEX to the GNN-relax pipeline.
 - `AGENT_INTEGRATION_GUIDE.md`: the same, as a phased task list for a coding agent.
 - `data/features.md`: every column of the Nasdaq-100 feature panel.
@@ -75,20 +78,22 @@ error.
   4–6× faster than CPLEX and 9–10× faster than the free SCIP solver, at the same accuracy. With SCIP doing every solve
   it is no faster than SCIP itself, because SCIP's convex relaxation (which the network reads) takes about 0.5 s where
   CPLEX's barrier takes about 0.01 s. **With the relaxation solved by Clarabel** (a free interior-point solver) and the
-  repair by SCIP, a fully free setup, the pipeline is 3.5–5× faster than SCIP, at the same accuracy.
+  repair by SCIP, a fully free setup, the pipeline is 3.5–5× faster than SCIP and still 2.8–3.0× faster than CPLEX
+  alone, at the same accuracy.
 
 ---
 
 ## 2. Repository state and history
 
-- Remote: `github.com/taseen-islam/NNvsMIP`. Local branches `main`, `nn_code`, `scip_solver` (current) all point at
-  `c3107c9` ("committing stats files so notebook runs properly"). `add-research-code` (`a611c28`) is an older,
-  separate history.
+- Remote: `github.com/taseen-islam/NNvsMIP`. `main` and `nn_code` point at `c3107c9` ("committing stats files so
+  notebook runs properly"). `scip_solver` (current, pushed) is one commit ahead at `6873c38` ("Adding SCIP and
+  Clarabel version for an open-source non-commercial version of using CPLEX as the MIP solver"). It is not yet merged
+  into `main`. `add-research-code` (`a611c28`) is an older, separate history.
 - Commit history on `main`: `6dc0d40` initial → `b1e4372` all MIP/NN/hybrid code with data and results →
   `bd8dd5e` integration guides → `c3107c9` stats files (`stats/__init__.py`, `style.py`, `report.py`).
-- **Uncommitted work on `scip_solver`, the SCIP backend refactor.**
-  - New, untracked: `mip/base.py` (solver-neutral model), `mip/solver.py` (backend dispatcher), `mip/scip_solver.py`
-    (PySCIPOpt backend).
+- **`6873c38` on `scip_solver`: the SCIP backend refactor and Clarabel** (30 files, +3,256/−514).
+  - New: `mip/base.py` (solver-neutral model), `mip/solver.py` (backend dispatcher), `mip/scip_solver.py`
+    (PySCIPOpt backend), and this `KNOWLEDGE.md`.
   - Modified: `mip/cplex_solver.py`, now a thin backend built from `base.build_spec` and down from a self-contained
     file.
   - Modified: every experiment script, which now takes `--solver` and writes through `raw_dir()`.
@@ -97,15 +102,17 @@ error.
   - New: `experiments/compare_solvers.py` (the pipeline vs CPLEX vs SCIP) and `mip/clarabel_relax.py` (Clarabel
     relaxations, `relax_solver="clarabel"`).
   - Modified: `tests/test_core.py`, which now tests both solvers and their agreement.
-  - Modified: the notebook (`SOLVER` setting), `README.md`, both guides, `requirements.txt` (`pyscipopt`), and
-    `stats/report.py` (`REPORT_RAW`/`REPORT_OUT`).
+  - Modified: the notebook (`SOLVER` setting), `README.md`, both guides, `requirements.txt` (`pyscipopt`,
+    `clarabel`), `experiments/run_all.py` (`--solver`, `--relax-solver`) and `stats/report.py`
+    (`REPORT_RAW`/`REPORT_OUT`).
   - **CPLEX behaviour is unchanged by the refactor**: 161 recorded outputs of every solver entry point and hybrid
     method (statuses, objectives, bounds, node counts, weights, pools, trajectories) are bit-identical to the original
     code.
-  - SCIP results so far: only `results/raw/solver_comparison_{test,real_test}.csv` (untracked). There is no
-    `results/raw_scip/`, `results/models_scip/` or `data/cache/instances_scip/` yet.
-- Also untracked: `data/exploration.ipynb`, `data/update_features_guide.py`, `papers/*` (paper, concise paper, model doc,
-  reference PDFs, helper scripts) and the proposal PDF at the root.
+  - SCIP and Clarabel results so far: only `results/raw/solver_comparison_{test,real_test}.csv` (all six methods,
+    40 instances per set; §16). These two files are **untracked**. There is no `results/raw_scip/`,
+    `results/raw_scip_clarabel/`, `results/models_scip/` or `data/cache/instances_scip/` yet.
+- Still untracked: the two solver-comparison CSVs, `data/exploration.ipynb`, `data/update_features_guide.py`,
+  `papers/*` (paper, concise paper, model doc, reference PDFs, helper scripts) and the proposal PDF at the root.
 - `.gitignore`: `venv/`, `.venv/`, `__pycache__/`, `*.pyc`, `.env`, **`data/cache/`**, `.DS_Store`, `.claude/`,
   `papers/*_overleaf.zip`, `results/figures/`, `results/tables/`. `results/raw/` and `results/models/` **are tracked**.
 
@@ -116,8 +123,8 @@ error.
 | Path | What it is |
 |---|---|
 | `mip/formulation.py` | `Instance`, `objective`, `check`, `band_slack`, `Label`, `pool_marginals`, `save_dataset`/`load_dataset`, `OBJ_SCALE=1e4` |
-| `mip/base.py` | Solver-neutral pieces. `MIPConfig`, `REFERENCE`, `SolveResult`, `SolverError`, `CommunityEditionLimit`, `get_solver`, `model_size`. Also `ModelSpec`, `build_spec` (the three models as data), `build_support_spec` (fixed-support QP), and `ModelBase` (column layout plus the fix/trust-region/flip-row/start hooks) |
-| `mip/solver.py` | **The interface to import.** `solve_mip`, `solve_relaxation`, `solve_support_qp`, `PortfolioModel`, `set_solver`, `backend`, `solver_errors`; re-exports `base` |
+| `mip/base.py` | Solver-neutral pieces. `MIPConfig`, `REFERENCE`, `SolveResult`, `SolverError`, `CommunityEditionLimit`, `get_solver`, `get_relax_solver` (`RELAX_SOLVERS = ("clarabel",)`), `model_size`. Also `ModelSpec`, `build_spec` (the three models as data), `build_support_spec` (fixed-support QP), and `ModelBase` (column layout plus the fix/trust-region/flip-row/start hooks) |
+| `mip/solver.py` | **The interface to import.** `solve_mip`, `solve_relaxation` (with `relax_solver=`), `solve_support_qp`, `PortfolioModel`, `set_solver`, `set_relax_solver`, `backend`, `solver_errors`; re-exports `base` |
 | `mip/cplex_solver.py` | CPLEX backend: `PortfolioModel`, `RETRY_LADDER`, status codes, `_Trace` callback, `_plain_branch_and_bound` |
 | `mip/clarabel_relax.py` | `solve_relaxation` with Clarabel (interior-point conic solver): the relaxed `build_spec` model, perspective cones as 3-dim second-order cones; `bound` = dual objective |
 | `mip/scip_solver.py` | SCIP backend (PySCIPOpt): one epigraph for the objective, scaling (`_Loaded`), 1e-4 stopping gap for continuous solves, 1e-5 MIP gap floor, error handling and retry, status mapping, `_Trace` event handler |
@@ -268,7 +275,7 @@ in `[ℓ_i, u_i]`, and the weight of names dropped from `w_prev` counts against 
 
 `MIPConfig(formulation="perspective", algorithm="bc", time_limit=60, mip_gap=1e-4, threads=1, miqcp_strategy=1,
 qcp_tol=1e-9, emphasis=0, numerical_emphasis=False, seed=None, pool=False, trajectory=False, solver=None,
-node_limit=None)`. It is frozen; `label` gives e.g. `"cplex-perspective-bc"`.
+node_limit=None, relax_solver=None)`. It is frozen; `label` gives e.g. `"cplex-perspective-bc"`.
 
 - `REFERENCE = MIPConfig(perspective, bc, time_limit=120, mip_gap=1e-6, pool=True)`: labelling.
 - `SUBMIP = MIPConfig(perspective, bc, time_limit=60, mip_gap=1e-4)` (in `hybrid/methods.py`): every hybrid's solve,
@@ -719,7 +726,7 @@ Note: **`gnn_relax` has no Nasdaq fine-tuned version.** On `real_test`, the "GNN
 | `exp7_bounds` | follow-up | Lower bounds per instance: relax, CPLEX root with cuts (node limit 0), B&C bound at 0.1 s / 0.3 s, flipped-region `fixcert`; `--replay` re-runs the verified decision with each bound using recorded times | `bounds_<ds>.csv`, `bounds_replay.csv` |
 | `check_timing` | | Re-times 24 instances per set (CPLEX, GNN+QP, fix 70%) to validate recorded times | `timing_check.csv` |
 | `compare_solvers` | follow-up | The GNN-relax pipeline (16 samples, 1% cascade, fix-70% repair) four ways (CPLEX, CPLEX + Clarabel relaxation, SCIP, SCIP + Clarabel relaxation), plus both solvers at a 0.01% gap, on `pick()` instances (first `--limit`, default 40; `--only`, default `test,real_test`). Names its solver explicitly per call; prints a summary with per-instance median speed-ups | `solver_comparison_<ds>.csv` (new files, nothing the paper uses) |
-| `run_all` | | Everything in order, then `stats.report`. `--skip-data`, `--skip-train`, `--only <tags>`, `--solver` | all |
+| `run_all` | | Everything in order, then `stats.report`. `--skip-data`, `--skip-train`, `--only <tags>`, `--solver`, `--relax-solver`. Any choice other than CPLEX alone writes to `results/raw<suffix>` and its report to `results/report<suffix>` | all |
 
 Each script supports smaller runs: `--limit` (exp1), `--per-set` (exp2), `--per-cell` (exp0, exp3), `--scale`/`--only`
 (exp4), `--only` (exp6, exp7).
@@ -1068,9 +1075,12 @@ fine-tuning.
    - Commit `c3107c9` added the stats files to every branch, so the stats part no longer holds.
    - `papers/paper/` is still untracked, so that part holds for a fresh clone.
    - `AGENT_INTEGRATION_GUIDE.md` §0 also has a stray list item "8." inside the "What the clone contains" bullets.
-5. The SCIP refactor is **uncommitted**. Verified: CPLEX bit-identical to the original code, `tests/test_core.py` on
-   both solvers, every script parses `--solver`, and `compare_solvers` end to end. **Not yet run with SCIP end to end**:
-   `exp0`–`exp7`, `make_datasets`, `train_models`, `run_all` and the notebook (its `SOLVER` edits were never executed).
+5. **The SCIP and Clarabel work covers only the solver comparison so far.** It is committed (`6873c38` on
+   `scip_solver`, not merged into `main`). Verified: CPLEX output is bit-identical to the original code,
+   `tests/test_core.py` passes on both solvers (including the Clarabel test), every script parses `--solver` and
+   `--relax-solver`, and `compare_solvers` runs end to end. **Not yet run with SCIP or Clarabel end to end**:
+   `exp0`–`exp7`, `make_datasets`, `train_models`, `run_all` and the notebook (its `SOLVER` edits were never
+   executed). The comparison's result CSVs are untracked, so a fresh clone does not have them.
 
 **Gotchas:**
 
